@@ -4,25 +4,36 @@
 //
 //  App 入口，配置腾讯地图 SDK Key
 //
+//  【崩溃修复 2026-12-07 第二轮】
+//  原实现用 SwiftUI App 生命周期 + UIViewRepresentable/UIViewControllerRepresentable 承载地图。
+//  真机 iOS 18.7.2 启动必崩在 SwiftUI 的 PlatformViewHost（updateNestedHosts / platformView(for:)），
+//  栈里无业务代码，是 SwiftUI 框架层缺陷，换 Representable 类型无法绕开。
+//  改用纯 UIKit AppDelegate 生命周期：地图由 RootViewController 直接用 UIKit 管理，
+//  SwiftUI 只负责不含 Representable 的覆盖控制层（UIHostingController），彻底切断崩溃路径。
+//
 
-import SwiftUI
+import UIKit
 import QMapKit   // QMapServices（Key 配置类）在此模块中
 
 @main
-struct LumiMapApp: App {
-    init() {
+class AppDelegate: UIResponder, UIApplicationDelegate {
+
+    var window: UIWindow?
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // 腾讯地图 SDK Key 配置
         // 【重要】请将下方占位符替换为你在腾讯位置服务开放平台申请的 Key
         // 申请地址：https://lbs.qq.com/dev/console/application/mine
-        // 合规要求：Key 不得硬编码明文提交到代码仓库，正式发布建议走服务端代理或配置白名单
+        // 合规要求：Key 不得硬编码明文提交到代码仓库
         // OC 头文件中是 sharedServices / APIKey，Swift 导入后重命名为 shared() / apiKey
         QMapServices.shared().apiKey = MapConfiguration.tencentMapKey
-    }
 
-    var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = RootViewController()
+        window.makeKeyAndVisible()
+        self.window = window
+        return true
     }
 }
 

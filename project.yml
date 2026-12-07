@@ -32,6 +32,10 @@ targets:
       - path: LumiMap
         excludes:
           - "**/*.md"
+          # iOS 18 PlatformViewHost 崩溃遗留文件：已由 RootViewController（纯 UIKit）+ OverlayRootView 取代。
+          # 保留源码留档，但不参与编译，避免 SwiftUI Representable 定义残留。
+          - "LumiMap/Views/ContentView.swift"
+          - "LumiMap/Views/MapView.swift"
     resources:
       - path: LumiMap/Resources/Assets.xcassets
     info:

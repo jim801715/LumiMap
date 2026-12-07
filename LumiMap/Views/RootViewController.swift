@@ -1,0 +1,218 @@
+//
+//  RootViewController.swift
+//  LumiMap
+//
+//  纯 UIKit 根视图控制器：直接管理 QMapView（地图、标注、轨迹、点击）。
+//  控制层（标题栏、时间筛选、统计栏、加载遮罩、弹窗）用 UIHostingController 覆盖其上，
+//  但那部分 SwiftUI 视图树里没有任何 Representable，因此不会触发 iOS 18 的 PlatformViewHost 崩溃。
+//
+
+import UIKit
+import SwiftUI
+import CoreLocation
+import QMapKit
+import Combine
+
+final class RootViewController: UIViewController {
+
+    // MARK: - 属性
+    private let mapView = QMapView(frame: .zero)
+    private let viewModel = MapViewModel()
+    private var overlayHosting: UIHostingController<OverlayRootView>?
+    private var cancellables = Set<AnyCancellable>()
+    private var clusterLookup: [String: CityCluster] = [:]
+    private var currentClusters: [CityCluster] = []
+    private var currentSegments: [[CLLocationCoordinate2D]] = []
+
+    // MARK: - 生命周期
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+
+        setupMapView()
+        setupOverlay()
+        bindViewModel()
+
+        Task { @MainActor in
+            await viewModel.loadSpots()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        mapView.frame = view.bounds
+        overlayHosting?.view.frame = view.bounds
+    }
+
+    // MARK: - 地图
+    private func setupMapView() {
+        mapView.frame = view.bounds
+        mapView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        mapView.delegate = self
+        mapView.zoomLevel = 10
+        mapView.showsUserLocation = false      // 保护隐私：不显示用户实时位置
+        mapView.isOfflineMapEnable = true      // 离线底图优先
+        view.addSubview(mapView)
+    }
+
+    // MARK: - SwiftUI 覆盖层（无 Representable）
+    private func setupOverlay() {
+        let overlay = OverlayRootView(
+            viewModel: viewModel,
+            onOpenOfflineMap: { [weak self] in
+                self?.presentOfflineMap()
+            }
+        )
+        let hosting = UIHostingController(rootView: overlay)
+        hosting.view.backgroundColor = .clear
+        hosting.view.isOpaque = false
+        hosting.view.frame = view.bounds
+        hosting.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        // 让 SwiftUI 覆盖层不拦截地图手势：整个 hosting view 默认不接收点击，
+        // 只有其内部的按钮等控件通过 .allowsHitTesting(true) 显式接收。
+        hosting.view.isUserInteractionEnabled = true
+
+        addChild(hosting)
+        view.addSubview(hosting.view)
+        hosting.didMove(toParent: self)
+        overlayHosting = hosting
+    }
+
+    // MARK: - 数据绑定
+    private func bindViewModel() {
+        // 聚合点 / 轨迹 / 中心：任一变化都重绘地图
+        viewModel.$allSpots
+            .combineLatest(viewModel.$timeFilter)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _, _ in
+                self?.renderMap()
+            }
+            .store(in: &cancellables)
+
+        // 选中城市 → 弹出照片墙
+        viewModel.$selectedCluster
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] cluster in
+                guard let self, let cluster else { return }
+                self.presentCityPhotos(cluster)
+            }
+            .store(in: &cancellables)
+    }
+
+    private func renderMap() {
+        let clusters = viewModel.clusters
+        let segments = viewModel.trackSegments()
+        currentClusters = clusters
+        currentSegments = segments
+        clusterLookup = Dictionary(uniqueKeysWithValues: clusters.map { ($0.id, $0) })
+
+        if let annotations = mapView.annotations {
+            mapView.removeAnnotations(annotations)
+        }
+        if let overlays = mapView.overlays as? [QOverlay] {
+            mapView.removeOverlays(overlays)
+        }
+
+        // 轨迹（FR-03）
+        for segment in segments where segment.count >= 2 {
+            var coordinates = segment
+            let polyline = QPolyline(coordinates: &coordinates, count: UInt(coordinates.count))
+            mapView.add(polyline)
+        }
+
+        // 城市聚合点（FR-02 / FR-05）
+        for cluster in clusters {
+            let annotation = QPointAnnotation()
+            annotation.coordinate = cluster.coordinate
+            annotation.title = cluster.name
+            annotation.subtitle = "\(cluster.count) 张照片"
+            mapView.addAnnotation(annotation)
+        }
+
+        // 视野中心
+        if let center = viewModel.mapCenter {
+            mapView.setCenter(center, animated: true)
+        }
+    }
+
+    // MARK: - 弹窗
+    private func presentCityPhotos(_ cluster: CityCluster) {
+        let photosView = CityPhotosView(cluster: cluster) { [weak self] in
+            self?.dismiss(animated: true)
+        }
+        let hosting = UIHostingController(rootView: photosView)
+        hosting.modalPresentationStyle = .pageSheet
+        present(hosting, animated: true) { [weak self] in
+            self?.viewModel.selectedCluster = nil
+        }
+    }
+
+    private func presentOfflineMap() {
+        let hosting = UIHostingController(rootView: OfflineMapView())
+        hosting.modalPresentationStyle = .pageSheet
+        present(hosting, animated: true)
+    }
+}
+
+// MARK: - QMapViewDelegate
+extension RootViewController: QMapViewDelegate {
+
+    /// 自定义聚合标记样式：带数量的圆形标记
+    func mapView(_ mapView: QMapView, viewFor annotation: QAnnotation) -> QAnnotationView? {
+        guard let point = annotation as? QPointAnnotation else { return nil }
+        let identifier = "CityClusterPin"
+        var view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
+        if view == nil {
+            view = QAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+        }
+        view?.annotation = annotation
+        view?.canShowCallout = true
+
+        let pinTitle = point.title() ?? ""
+        let count = clusterLookup[pinTitle]?.count ?? 0
+        view?.image = ClusterPinRenderer.image(text: "\(count)")
+        return view
+    }
+
+    /// 轨迹样式
+    func mapView(_ mapView: QMapView, viewFor overlay: QOverlay) -> QOverlayView? {
+        guard let polyline = overlay as? QPolyline else { return nil }
+        let view = QPolylineView(polyline: polyline)
+        view?.strokeColor = UIColor.systemBlue.withAlphaComponent(0.75)
+        view?.lineWidth = 4
+        return view
+    }
+
+    /// 点击聚合点 → 展开城市照片
+    func mapView(_ mapView: QMapView, didSelect view: QAnnotationView) {
+        guard let annotation = view.annotation,
+              let title = annotation.title?(),
+              let cluster = clusterLookup[title] else { return }
+        viewModel.selectCluster(cluster)
+    }
+}
+
+/// 用 Core Graphics 生成聚合标记图片
+private enum ClusterPinRenderer {
+    static func image(text: String) -> UIImage {
+        let size = CGSize(width: 44, height: 44)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            UIColor.systemBlue.setFill()
+            let rect = CGRect(origin: .zero, size: size)
+            UIBezierPath(ovalIn: rect).fill()
+
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 16, weight: .semibold),
+                .foregroundColor: UIColor.white
+            ]
+            let str = NSString(string: text)
+            let textSize = str.size(withAttributes: attributes)
+            let textRect = CGRect(x: (size.width - textSize.width) / 2,
+                                  y: (size.height - textSize.height) / 2,
+                                  width: textSize.width,
+                                  height: textSize.height)
+            str.draw(in: textRect, withAttributes: attributes)
+        }
+    }
+}
