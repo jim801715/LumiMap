@@ -70,7 +70,9 @@ struct ContentView: View {
                 viewModel.selectCluster(cluster)
             }
         )
-        .ignoresSafeArea(edges: .top)
+        // 不从 SwiftUI 侧对 representable 加 ignoresSafeArea：
+        // iOS 18 上该组合会触发 PlatformViewHost 布局崩溃（见 MapView.swift 注释）。
+        // 地图铺满由 MapViewController 内部处理。
     }
 
     private var titleBar: some View {
