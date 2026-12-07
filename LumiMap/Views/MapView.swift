@@ -47,7 +47,7 @@ struct MapView: UIViewRepresentable {
         for segment in trackSegments where segment.count >= 2 {
             var coordinates = segment
             let polyline = QPolyline(coordinates: &coordinates, count: UInt(coordinates.count))
-            mapView.addOverlay(polyline)
+            mapView.add(polyline)
         }
 
         // 2) 添加城市聚合标注（FR-02 + FR-05）
@@ -112,9 +112,11 @@ struct MapView: UIViewRepresentable {
 
         /// 点击聚合点 → 展开该城市照片
         func mapView(_ mapView: QMapView, didSelect view: QAnnotationView) {
-            // QAnnotation.title 是方法，Swift 导入为 title()
-            guard let title = view.annotation?.title(),
-                  let cluster = clusterLookup[title] else { return }
+            // QAnnotation.title 在 OC 中是方法 - (NSString *)title，Swift 导入为 title() -> String?
+            // 先解包 annotation 得到非可选的 id<QAnnotation>，再调用方法
+            guard let annotation = view.annotation else { return }
+            let title = annotation.title()
+            guard let title, let cluster = clusterLookup[title] else { return }
             onClusterTap?(cluster)
         }
     }

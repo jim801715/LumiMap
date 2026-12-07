@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import QMapKit   // QMapServices（Key 配置类）在此模块中
 
 @main
 struct LumiMapApp: App {
