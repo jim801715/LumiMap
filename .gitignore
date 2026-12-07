@@ -1,0 +1,19 @@
+# Xcode
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+build/
+DerivedData/
+
+# CocoaPods
+Pods/
+
+# 密钥配置（防止真实 Key 提交到仓库）
+Secrets.swift
+*.xcconfig.local
+
+# SVN 元数据（项目位于 SVN 工作副本中，勿提交到 Git）
+.svn/
+
+# 系统文件
+.DS_Store
+Thumbs.db

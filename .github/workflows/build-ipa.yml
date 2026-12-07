@@ -1,0 +1,113 @@
+name: Build LumiMap IPA
+
+# 免费编译 LumiMap 为未签名 IPA，发布到 GitHub Releases。
+# 未签名 IPA 需在 Windows 上用 Sideloadly / AltStore 以个人 Apple ID 自签后安装到 iPhone。
+#
+# 免费额度说明：
+#   - 公开仓库：macOS runner 完全免费、不限分钟
+#   - 私有仓库：每月 2000 分钟额度，macOS 按 10 倍扣，约等于 200 分钟/月
+#     本项目单次编译约 10-15 分钟，私有仓库每月可编译 13-20 次
+
+on:
+  push:
+    tags:
+      - 'v*'          # 打 tag 触发，例如 git tag v1.0.0 && git push --tags
+  workflow_dispatch:  # 也可在 Actions 页面手动点击运行
+
+permissions:
+  contents: write     # 需要创建 Release 并上传 IPA
+
+jobs:
+  build:
+    runs-on: macos-15          # 当前稳定版 macOS runner
+    timeout-minutes: 40
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 显示 Xcode 版本
+        run: xcodebuild -version
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 注入腾讯地图 Key（可选）
+        env:
+          TENCENT_MAP_KEY: ${{ secrets.TENCENT_MAP_KEY }}
+        run: |
+          if [ -n "$TENCENT_MAP_KEY" ]; then
+            echo "检测到 TENCENT_MAP_KEY，注入到源码"
+            sed -i '' "s|static let tencentMapKey = .*|static let tencentMapKey = \"$TENCENT_MAP_KEY\"|" LumiMap/App/LumiMapApp.swift
+          else
+            echo "未配置 TENCENT_MAP_KEY，使用占位符（地图会鉴权失败，但可验证界面与功能流程）"
+          fi
+
+      - name: 生成 Xcode 工程
+        run: xcodegen generate
+
+      - name: 缓存 CocoaPods
+        uses: actions/cache@v4
+        with:
+          path: Pods
+          key: ${{ runner.os }}-pods-${{ hashFiles('Podfile') }}
+          restore-keys: ${{ runner.os }}-pods-
+
+      - name: 安装依赖
+        run: pod install --repo-update
+
+      - name: 编译 Archive（无签名）
+        run: |
+          xcodebuild archive \
+            -workspace LumiMap.xcworkspace \
+            -scheme LumiMap \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$PWD/build/LumiMap.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER=""
+
+      - name: 编译失败时上传日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-error-log
+          path: build/*.xcarchive/Logs/**/*
+          if-no-files-found: ignore
+
+      - name: 打包为 IPA
+        run: |
+          mkdir -p build/Payload
+          cp -R "$PWD/build/LumiMap.xcarchive/Products/Applications/LumiMap.app" build/Payload/
+          cd build
+          zip -qry LumiMap.ipa Payload
+          ls -lh LumiMap.ipa
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumiMap-unsigned-ipa
+          path: build/LumiMap.ipa
+          retention-days: 30
+
+      - name: 发布到 Releases（仅 tag 触发时）
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/LumiMap.ipa
+          generate_release_notes: true
+          body: |
+            ## LumiMap（拾光地图）未签名 IPA
+            Key 配置：${{ secrets.TENCENT_MAP_KEY != '' && '已注入' || '占位符（需自行配置）' }}
+
+            ### 安装到 iPhone
+            1. Windows 安装 [Sideloadly](https://sideloadly.io/)
+            2. 数据线连接 iPhone，选择本页的 `LumiMap.ipa`
+            3. 填 Apple ID（建议用备用账号），点 Start
+            4. iPhone：设置 → 通用 → VPN与设备管理 → 信任开发者
+            5. iPhone：设置 → 隐私与安全性 → 开发者模式 → 开启并重启
+
+            免费 Apple ID 签名有效期 7 天，到期用 Sideloadly 重签即可，数据不丢。
+            详细指南见仓库 `Doc/iPhone真机试跑指南.md`。

@@ -1,0 +1,55 @@
+# LumiMap iOS 项目配置
+# 使用 XcodeGen 生成 .xcodeproj：在项目目录执行 `xcodegen generate`
+# 安装 XcodeGen：brew install xcodegen
+
+name: LumiMap
+options:
+  bundleIdPrefix: com.lumimap
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "15.0"
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1" # 仅 iPhone，不含 iPad
+    CODE_SIGN_STYLE: Automatic
+    PRODUCT_BUNDLE_IDENTIFIER: com.lumimap.app
+    OBJC_BRIDGING_HEADER: LumiMap/LumiMap-Bridging-Header.h
+    ENABLE_BITCODE: NO
+  configurations:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+
+targets:
+  LumiMap:
+    type: application
+    platform: iOS
+    sources:
+      - path: LumiMap
+        excludes:
+          - "**/*.md"
+    resources:
+      - path: LumiMap/Resources/Assets.xcassets
+    info:
+      path: LumiMap/App/Info.plist
+      properties:
+        CFBundleDisplayName: 拾光地图
+        CFBundleName: LumiMap
+        CFBundleIdentifier: com.lumimap.app
+        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.0.0"
+        LSRequiresIPhoneOS: true
+        UILaunchScreen: {}
+        UIRequiredDeviceCapabilities:
+          - arm64
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        # 隐私：仅申请相册读取权限。读取照片里的 GPS 元数据，不需要定位权限。
+        NSPhotoLibraryUsageDescription: 用于读取照片中的拍摄地点与时间，生成您的足迹地图。照片不会上传。
+        NSPhotoLibraryAddUsageDescription: 用于保存您导出的足迹分享图片。

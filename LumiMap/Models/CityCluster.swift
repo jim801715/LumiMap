@@ -1,0 +1,32 @@
+//
+//  CityCluster.swift
+//  LumiMap
+//
+//  城市聚合模型：把一个城市内的多个足迹点汇聚成一个可展开的标记
+//
+
+import Foundation
+import CoreLocation
+
+/// 城市聚合标记（对应 FR-05 城市聚合与照片展开）
+struct CityCluster: Identifiable, Hashable {
+    let id: String                    // 稳定标识：城市名
+    let name: String                  // 城市名
+    let coordinate: CLLocationCoordinate2D  // 聚合中心点（GCJ-02）
+    var spots: [PhotoSpot]            // 该城市下的全部足迹点
+
+    var count: Int { spots.count }
+
+    /// 按拍摄时间升序的照片
+    var sortedSpots: [PhotoSpot] {
+        spots.sorted { $0.creationDate < $1.creationDate }
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
+
+    static func == (lhs: CityCluster, rhs: CityCluster) -> Bool {
+        lhs.id == rhs.id
+    }
+}
