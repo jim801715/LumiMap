@@ -1,7 +1,9 @@
 # Xcode
 *.xcodeproj/xcuserdata/
 *.xcworkspace/xcuserdata/
-build/
+build/*
+# 编译产物 IPA 需要入库（zip 外壳不提交，内容与 IPA 重复）
+!build/LumiMap.ipa
 DerivedData/
 
 # CocoaPods
