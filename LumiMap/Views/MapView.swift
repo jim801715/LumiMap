@@ -8,6 +8,7 @@
 
 import SwiftUI
 import CoreLocation
+import UIKit
 import QMapKit
 
 struct MapView: UIViewRepresentable {
@@ -23,7 +24,8 @@ struct MapView: UIViewRepresentable {
         mapView.zoomLevel = 10
         mapView.showsUserLocation = false   // 不显示用户实时位置，保护隐私
         // 离线底图：SDK 4.3.5+ 支持，开启后优先使用已下载城市的本地底图
-        mapView.offlineMapEnable = true
+        // Swift 4.x 导入后属性名为 isOfflineMapEnable
+        mapView.isOfflineMapEnable = true
         return mapView
     }
 
@@ -36,14 +38,15 @@ struct MapView: UIViewRepresentable {
         if let annotations = mapView.annotations {
             mapView.removeAnnotations(annotations)
         }
-        if let overlays = mapView.overlays {
+        // 显式标注类型，避免 SDK 将 overlays 导入为 [Any] 时的歧义
+        if let overlays = mapView.overlays as? [QOverlay] {
             mapView.removeOverlays(overlays)
         }
 
         // 1) 绘制轨迹（FR-03）
         for segment in trackSegments where segment.count >= 2 {
             var coordinates = segment
-            let polyline = QPolyline(coordinates: &coordinates, count: coordinates.count)
+            let polyline = QPolyline(coordinates: &coordinates, count: UInt(coordinates.count))
             mapView.addOverlay(polyline)
         }
 
@@ -90,7 +93,9 @@ struct MapView: UIViewRepresentable {
             view?.canShowCallout = true
 
             // 用代码生成带数量的圆形图钉，无需图片资源
-            let count = clusterLookup[point.title ?? ""]?.count ?? 0
+            // SDK 中 QAnnotation.title 是方法 - (NSString *)title，Swift 导入为 title()
+            let pinTitle = point.title() ?? ""
+            let count = clusterLookup[pinTitle]?.count ?? 0
             view?.image = ClusterPinRenderer.image(text: "\(count)")
 
             return view
@@ -107,7 +112,8 @@ struct MapView: UIViewRepresentable {
 
         /// 点击聚合点 → 展开该城市照片
         func mapView(_ mapView: QMapView, didSelect view: QAnnotationView) {
-            guard let title = view.annotation?.title,
+            // QAnnotation.title 是方法，Swift 导入为 title()
+            guard let title = view.annotation?.title(),
                   let cluster = clusterLookup[title] else { return }
             onClusterTap?(cluster)
         }

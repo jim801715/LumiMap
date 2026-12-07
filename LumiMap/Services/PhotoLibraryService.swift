@@ -9,6 +9,7 @@
 import Foundation
 import Photos
 import CoreLocation
+import UIKit
 
 /// 线程中立：方法可从任意线程调用，UI 更新由调用方切回主线程
 final class PhotoLibraryService {

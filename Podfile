@@ -11,4 +11,6 @@ target 'LumiMap' do
   # 与 LumiMap-Bridging-Header.h 中的 #import <QMapKit/QMapKit.h> 对应。
   # 4.5.6+ 起地图 SDK 依赖 QMapFoundation，模拟器/真机均可编译。
   pod 'Tencent-MapSDK', '~> 4.5'
+  # 4.5.6 起地图 SDK 依赖基础库，QMapServices（Key 配置类）在此模块中
+  pod 'Tencent-MapSDK/QMapFoundation'
 end

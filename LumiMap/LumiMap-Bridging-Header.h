@@ -9,5 +9,6 @@
 #define LumiMap_Bridging_Header_h
 
 #import <QMapKit/QMapKit.h>
+#import <QMapFoundationKit/QMapFoundationKit.h>
 
 #endif /* LumiMap_Bridging_Header_h */

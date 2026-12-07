@@ -95,7 +95,7 @@ final class OfflineMapService: ObservableObject {
     func prepareIfNeeded() {
         guard !isReady else { return }
         isRefreshing = true
-        QOfflineMap.sharedOfflineMap().reloadItems { [weak self] success in
+        QOfflineMap.shared().reloadItems { [weak self] success in
             Task { @MainActor in
                 guard let self else { return }
                 self.isRefreshing = false
@@ -111,7 +111,7 @@ final class OfflineMapService: ObservableObject {
 
     /// 重新读取 SDK 的城市列表与状态
     func refresh() {
-        let rawItems = QOfflineMap.sharedOfflineMap().items
+        let rawItems = QOfflineMap.shared().items
         var index: [String: QOfflineItem] = [:]
 
         regions = rawItems.compactMap { item in
@@ -136,7 +136,7 @@ final class OfflineMapService: ObservableObject {
             downloading.append(DownloadInfo(id: region.id, name: region.name, progress: nil))
         }
 
-        QOfflineMap.sharedOfflineMap().downloadItem(item) { [weak self] _, status, info in
+        QOfflineMap.shared().downloadItem(item) { [weak self] _, status, info in
             guard let phase = DownloadStatus(rawValue: status.rawValue) else { return }
             Task { @MainActor in
                 guard let self else { return }
@@ -159,13 +159,13 @@ final class OfflineMapService: ObservableObject {
 
     func cancelDownload(_ region: OfflineRegion) {
         guard let item = itemIndex[region.id] else { return }
-        QOfflineMap.sharedOfflineMap().cancelDownload(item)
-        removeDownloading(name: region.name)
+        QOfflineMap.shared().cancelDownload(item)
+        removeDownloading(id: region.id)
     }
 
     func delete(_ region: OfflineRegion) {
         guard let item = itemIndex[region.id] else { return }
-        QOfflineMap.sharedOfflineMap().deleteItem(item)
+        QOfflineMap.shared().deleteItem(item)
         refresh()
     }
 
@@ -239,7 +239,7 @@ final class OfflineMapService: ObservableObject {
     }
 
     private func syncDownloading() {
-        let active = Set(QOfflineMap.sharedOfflineMap().downloadingItems.map { Self.key(of: $0) })
+        let active = Set(QOfflineMap.shared().downloadingItems.map { Self.key(of: $0) })
         // 保留仍在进行中的条目；已完成/失败的由回调移除
         downloading = downloading.filter { active.contains($0.id) }
     }
