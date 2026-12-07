@@ -18,6 +18,7 @@ final class RootViewController: UIViewController {
     // MARK: - 属性
     private let mapView = QMapView(frame: .zero)
     private let viewModel = MapViewModel()
+    private var overlayContainer: OverlayContainerView?
     private var overlayHosting: UIHostingController<OverlayRootView>?
     private var cancellables = Set<AnyCancellable>()
     private var clusterLookup: [String: CityCluster] = [:]
@@ -41,6 +42,7 @@ final class RootViewController: UIViewController {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         mapView.frame = view.bounds
+        overlayContainer?.frame = view.bounds
         overlayHosting?.view.frame = view.bounds
     }
 
@@ -68,13 +70,19 @@ final class RootViewController: UIViewController {
         hosting.view.isOpaque = false
         hosting.view.frame = view.bounds
         hosting.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        // 让 SwiftUI 覆盖层不拦截地图手势：整个 hosting view 默认不接收点击，
-        // 只有其内部的按钮等控件通过 .allowsHitTesting(true) 显式接收。
-        hosting.view.isUserInteractionEnabled = true
+
+        // 用自定义容器包住 hosting view：只有顶部控制区接收点击，
+        // 其余区域把命中测试穿透给底下的 QMapView（地图拖动、点聚合点）。
+        let container = OverlayContainerView(frame: view.bounds)
+        container.backgroundColor = .clear
+        container.isUserInteractionEnabled = true
+        container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(hosting.view)
 
         addChild(hosting)
-        view.addSubview(hosting.view)
+        view.addSubview(container)
         hosting.didMove(toParent: self)
+        overlayContainer = container
         overlayHosting = hosting
     }
 
@@ -189,6 +197,24 @@ extension RootViewController: QMapViewDelegate {
               let title = annotation.title?(),
               let cluster = clusterLookup[title] else { return }
         viewModel.selectCluster(cluster)
+    }
+}
+
+/// 覆盖层容器：裁剪命中测试区域，让地图区域的手势穿透到底下的 QMapView。
+/// 顶部控制区（标题栏 + 时间筛选，含月份行）正常接收点击。
+private final class OverlayContainerView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard self.point(inside: point, with: event) else { return nil }
+
+        // 顶部控制区：状态栏以下约 245pt（标题栏 + 年份/月份/自定义筛选，含选中年份时的月份行）
+        let safeTop = window?.safeAreaInsets.top ?? 0
+        if point.y <= safeTop + 245 {
+            return super.hitTest(point, with: event)
+        }
+
+        // 底部统计栏区域：只占中间一小块胶囊，交给 SwiftUI 的 statsBar（本身不拦截点击也无所谓）
+        // 其余地图区域：返回 nil，让事件穿透给地图。
+        return nil
     }
 }
 

@@ -15,29 +15,23 @@ struct OverlayRootView: View {
     let onOpenOfflineMap: () -> Void
 
     var body: some View {
-        // 整层默认不接收点击，让手势穿透到底下的 QMapView；
-        // 各控件用 .allowsHitTesting(true) 单独开启。
+        // 点击区域由 UIKit 层的 OverlayContainerView 裁剪：
+        // 顶部控制区交给 SwiftUI 响应，其余区域穿透到底下的 QMapView。
+        // 注意：不要在父层用 .allowsHitTesting(false)，它会禁用整棵子树的点击，
+        // 即使子控件再设 .allowsHitTesting(true) 也不会生效。
         ZStack(alignment: .top) {
-            Color.clear
-                .allowsHitTesting(false)
-
             VStack(spacing: 0) {
                 titleBar
                 TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears)
                     .background(Color(.systemBackground).opacity(0.95))
-                    .allowsHitTesting(true)
                 Spacer()
                 statsBar
-                    .allowsHitTesting(false)
             }
-            .allowsHitTesting(false)
 
             if viewModel.isLoading {
                 loadingOverlay
-                    .allowsHitTesting(true)
             }
         }
-        .allowsHitTesting(false)
         .alert("需要相册权限", isPresented: $viewModel.showPermissionAlert) {
             Button("去设置") {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -77,11 +71,9 @@ struct OverlayRootView: View {
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("离线地图")
-            .allowsHitTesting(true)
         }
         .padding()
         .background(Color(.systemBackground).opacity(0.95))
-        .allowsHitTesting(true)
     }
 
     private var statsBar: some View {
