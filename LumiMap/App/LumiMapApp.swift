@@ -15,8 +15,8 @@ struct LumiMapApp: App {
         // 【重要】请将下方占位符替换为你在腾讯位置服务开放平台申请的 Key
         // 申请地址：https://lbs.qq.com/dev/console/application/mine
         // 合规要求：Key 不得硬编码明文提交到代码仓库，正式发布建议走服务端代理或配置白名单
-        // 4.x SDK：单例方法为 sharedServices()，属性为 APIKey（Swift 导入后为 apiKey）
-        QMapServices.sharedServices().apiKey = MapConfiguration.tencentMapKey
+        // OC 头文件中是 sharedServices / APIKey，Swift 导入后重命名为 shared() / apiKey
+        QMapServices.shared().apiKey = MapConfiguration.tencentMapKey
     }
 
     var body: some Scene {

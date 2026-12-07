@@ -115,8 +115,9 @@ struct MapView: UIViewRepresentable {
             // QAnnotation.title 在 OC 中是方法 - (NSString *)title，Swift 导入为 title() -> String?
             // 先解包 annotation 得到非可选的 id<QAnnotation>，再调用方法
             guard let annotation = view.annotation else { return }
-            let title = annotation.title()
-            guard let title, let cluster = clusterLookup[title] else { return }
+            // title 是可选的方法引用 (() -> String?)?，用 ? 解包后调用
+            guard let title = annotation.title?(),
+                  let cluster = clusterLookup[title] else { return }
             onClusterTap?(cluster)
         }
     }
