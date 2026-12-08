@@ -33,8 +33,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // 默认 false，未设为 true 时地图实例直接不可用（底图空白、所有回调不触发）。
         // 本 App 的功能就是展示用户自己的照片足迹，隐私政策已在产品层面告知用户，
         // 这里代表用户同意《腾讯位置服务隐私协议》：https://lbs.qq.com/userAgreements/agreements/privacy
-        // 经桥接头以 ObjC 调用，避免 Swift 对 setPrivacyAgreement: 的命名歧义。
-        LumiMapApplyPrivacyAgreement()
+        // 用 ObjC runtime 按 selector 名调用，绕开 Swift 对 setPrivacyAgreement: 的命名歧义
+        // （Swift 可能把它导入为方法或属性，直接写易编译失败）。
+        applyTencentPrivacyAgreement()
 
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = RootViewController()
@@ -42,6 +43,21 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         self.window = window
         return true
     }
+}
+
+/// 用 ObjC runtime 按 selector 名调用腾讯地图隐私合规接口。
+/// QMapServices 在 Swift 中可见（import QMapKit），但 setPrivacyAgreement: 的
+/// Swift 导入名不确定（可能是 setPrivacyAgreement(_:) 方法，也可能是
+/// privacyAgreement 属性），直接写会编译失败。
+/// 这里取出 IMP 按 OC 真实签名 -(void)setPrivacyAgreement:(BOOL)isAgree 调用，
+/// 不用 perform（perform 只能传对象，标 BOOL 不可靠）。纯 Swift/Foundation，编译确定。
+private func applyTencentPrivacyAgreement() {
+    let services = QMapServices.shared()
+    let selector = NSSelectorFromString("setPrivacyAgreement:")
+    guard let imp = services.method(for: selector) else { return }
+    typealias SetPrivacyIMP = @convention(c) (AnyObject, Selector, Bool) -> Void
+    let fn = unsafeBitCast(imp, to: SetPrivacyIMP.self)
+    fn(services, selector, true)
 }
 
 /// 地图相关配置集中管理
