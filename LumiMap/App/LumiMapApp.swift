@@ -29,6 +29,13 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // OC 头文件中是 sharedServices / APIKey，Swift 导入后重命名为 shared() / apiKey
         QMapServices.shared().apiKey = MapConfiguration.tencentMapKey
 
+        // 【关键】腾讯地图 SDK 隐私合规接口：必须在构造 QMapView 之前调用。
+        // 默认 false，未设为 true 时地图实例直接不可用（底图空白、所有回调不触发）。
+        // 本 App 的功能就是展示用户自己的照片足迹，隐私政策已在产品层面告知用户，
+        // 这里代表用户同意《腾讯位置服务隐私协议》：https://lbs.qq.com/userAgreements/agreements/privacy
+        // 经桥接头以 ObjC 调用，避免 Swift 对 setPrivacyAgreement: 的命名歧义。
+        LumiMapApplyPrivacyAgreement()
+
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = RootViewController()
         window.makeKeyAndVisible()
