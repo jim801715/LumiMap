@@ -18,6 +18,9 @@ settings:
     PRODUCT_BUNDLE_IDENTIFIER: com.lumimap.app
     OBJC_BRIDGING_HEADER: LumiMap/LumiMap-Bridging-Header.h
     ENABLE_BITCODE: NO
+    # 腾讯地图 SDK 以 category 方式扩展 Objective-C 类，静态库必须加 -ObjC，
+    # 否则链接器会丢弃 category，导致地图初始化失败、底图一片空白。
+    OTHER_LDFLAGS: "$(inherited) -ObjC"
   configurations:
     Debug:
       SWIFT_OPTIMIZATION_LEVEL: "-Onone"

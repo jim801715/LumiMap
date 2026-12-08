@@ -53,7 +53,9 @@ final class RootViewController: UIViewController {
         mapView.delegate = self
         mapView.zoomLevel = 10
         mapView.showsUserLocation = false      // 保护隐私：不显示用户实时位置
-        mapView.isOfflineMapEnable = true      // 离线底图优先
+        // 先关闭离线开关：未下载离线包时开启可能让 SDK 进入只走离线的状态，
+        // 导致在线底图不加载（底图空白）。诊断版确保在线底图优先，验证通过后再评估离线功能。
+        mapView.isOfflineMapEnable = false
         view.addSubview(mapView)
     }
 
@@ -197,6 +199,23 @@ extension RootViewController: QMapViewDelegate {
               let title = annotation.title?(),
               let cluster = clusterLookup[title] else { return }
         viewModel.selectCluster(cluster)
+    }
+
+    // MARK: - 地图诊断回调（排查底图空白）
+    func mapViewAuthenticationDidComplete(_ mapView: QMapView) {
+        Task { @MainActor in viewModel.mapDiagnostic = "鉴权成功" }
+    }
+    func mapView(_ mapView: QMapView, authenticationDidFailWithError error: Error) {
+        Task { @MainActor in viewModel.mapDiagnostic = "鉴权失败: \(error.localizedDescription)" }
+    }
+    func mapViewInitComplete(_ mapView: QMapView) {
+        Task { @MainActor in viewModel.mapDiagnostic = "初始化完成，等待渲染" }
+    }
+    func mapViewFirstRenderDidComplete(_ mapView: QMapView) {
+        Task { @MainActor in viewModel.mapDiagnostic = "地图已渲染" }
+    }
+    func mapViewDidFailLoadingMap(_ mapView: QMapView, withError error: Error) {
+        Task { @MainActor in viewModel.mapDiagnostic = "底图加载失败: \(error.localizedDescription)" }
     }
 }
 

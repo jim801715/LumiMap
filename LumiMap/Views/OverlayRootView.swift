@@ -24,6 +24,13 @@ struct OverlayRootView: View {
                 titleBar
                 TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears)
                     .background(Color(.systemBackground).opacity(0.95))
+                // 地图诊断状态（排查底图空白，正式版可移除）
+                Text(viewModel.mapDiagnostic)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.systemBackground).opacity(0.9))
                 Spacer()
                 statsBar
             }

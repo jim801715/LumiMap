@@ -20,6 +20,7 @@ final class MapViewModel: ObservableObject {
     @Published var progress: Double = 0             // 扫描进度
     @Published var showPermissionAlert = false      // 是否显示权限提示
     @Published var errorMessage: String?            // 错误信息
+    @Published var mapDiagnostic = "地图初始化中…"   // 地图 SDK 诊断状态（排查底图空白用）
 
     // MARK: - 服务
     private let photoService = PhotoLibraryService.shared
