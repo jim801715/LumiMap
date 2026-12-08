@@ -19,19 +19,20 @@ struct OverlayRootView: View {
         // 顶部控制区交给 SwiftUI 响应，其余区域穿透到底下的 QMapView。
         // 注意：不要在父层用 .allowsHitTesting(false)，它会禁用整棵子树的点击，
         // 即使子控件再设 .allowsHitTesting(true) 也不会生效。
-        ZStack(alignment: .top) {
-            VStack(spacing: 0) {
-                titleBar
-                TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears)
-                    .background(Color(.systemBackground).opacity(0.95))
-                // 地图诊断状态（排查底图空白，正式版可移除）
-                Text(viewModel.mapDiagnostic)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(.systemBackground).opacity(0.9))
+        ZStack {
+            VStack(spacing: 12) {
+                // 悬浮控制面板：标题 + 时间筛选包在一个毛玻璃卡片里，
+                // 卡片四周透出地图——地图铺满全屏，控件浮于其上。
+                VStack(spacing: 6) {
+                    titleBar
+                    TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears)
+                }
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding(.horizontal, 12)
+                .padding(.top, 6)
+
                 Spacer()
+
                 statsBar
             }
 
@@ -79,8 +80,8 @@ struct OverlayRootView: View {
             .buttonStyle(.borderless)
             .accessibilityLabel("离线地图")
         }
-        .padding()
-        .background(Color(.systemBackground).opacity(0.95))
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
     }
 
     private var statsBar: some View {
