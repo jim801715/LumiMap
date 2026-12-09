@@ -24,6 +24,8 @@ final class RootViewController: UIViewController {
     private var clusterLookup: [String: CityCluster] = [:]
     private var currentClusters: [CityCluster] = []
     private var currentSegments: [[CLLocationCoordinate2D]] = []
+    private var trackArrowAnnotations: [QPointAnnotation] = []   // 动线箭头（按连线方向旋转）
+    private var glowPolylineIDs = Set<ObjectIdentifier>()         // 底层发光宽线（动线光晕）
 
     // MARK: - 生命周期
     override func viewDidLoad() {
@@ -69,6 +71,16 @@ final class RootViewController: UIViewController {
     private static func setGesture(_ key: String, enabled: Bool, on map: QMapView) {
         guard map.responds(to: NSSelectorFromString(key)) else { return }
         map.setValue(enabled, forKey: key)
+    }
+
+    /// 由 from 指向 to 的罗盘方位角（度，正北=0，顺时针）。用于旋转动线箭头。
+    private static func bearing(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D) -> Double {
+        let lat1 = from.latitude * .pi / 180
+        let lat2 = to.latitude * .pi / 180
+        let dLon = (to.longitude - from.longitude) * .pi / 180
+        let y = sin(dLon) * cos(lat2)
+        let x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
+        return atan2(y, x) * 180 / .pi
     }
 
     // MARK: - SwiftUI 覆盖层（无 Representable）
@@ -135,6 +147,8 @@ final class RootViewController: UIViewController {
         if let overlays = mapView.overlays as? [QOverlay] {
             mapView.removeOverlays(overlays)
         }
+        trackArrowAnnotations.removeAll()
+        glowPolylineIDs.removeAll()
         // 点亮行政区版图（FR-11）：按当前聚合级别填充对应行政区的真实边界
         for cluster in clusters {
             let area = cluster.spots.first?.area
@@ -158,11 +172,32 @@ final class RootViewController: UIViewController {
             }
         }
 
-        // 轨迹（FR-04）：只连接聚合点，不按照片原始坐标
+        // 轨迹（FR-04）：所有汇聚点按时间升序连成一条动线，只连汇聚点不按照片原始坐标。
+        // 每层连线画两条叠在一起的 QPolyline：底层宽而淡的光晕 + 上层细亮线；
+        // 相邻两点之间按方向放置旋转箭头，形成「1 射向 2、2 射向 3」的动线感。
         for segment in segments where segment.count >= 2 {
-            var coordinates = segment
-            let polyline = QPolyline(coordinates: &coordinates, count: UInt(coordinates.count))
-            mapView.add(polyline)
+            // 先加底层光晕，后加主线，保证主线绘制在上层
+            for isGlow in [true, false] {
+                var coordinates = segment
+                guard let polyline = QPolyline(coordinates: &coordinates,
+                                               count: UInt(coordinates.count)) else { continue }
+                if isGlow { glowPolylineIDs.insert(ObjectIdentifier(polyline)) }
+                mapView.add(polyline)
+            }
+            // 方向箭头：放在相邻两点之间约 60% 处（避开旗子），朝向下一个汇聚点
+            for i in 0..<(segment.count - 1) {
+                let from = segment[i], to = segment[i + 1]
+                let ratio = 0.6
+                let coordinate = CLLocationCoordinate2D(
+                    latitude: from.latitude + (to.latitude - from.latitude) * ratio,
+                    longitude: from.longitude + (to.longitude - from.longitude) * ratio
+                )
+                let arrow = TrackArrowAnnotation()
+                arrow.coordinate = coordinate
+                arrow.bearing = Self.bearing(from: from, to: to)
+                trackArrowAnnotations.append(arrow)
+                mapView.addAnnotation(arrow)
+            }
         }
 
         // 聚合点（FR-02 / FR-03）
@@ -204,6 +239,18 @@ extension RootViewController: QMapViewDelegate {
 
     /// 自定义聚合标记样式：小旗上直接写数字，下方显示行政区名字
     func mapView(_ mapView: QMapView, viewFor annotation: QAnnotation) -> QAnnotationView? {
+        // 动线箭头：按连线方向旋转的三角箭头，不参与点击展开照片
+        if let arrow = annotation as? TrackArrowAnnotation {
+            let identifier = "TrackFlowArrow"
+            var arrowView = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
+            if arrowView == nil {
+                arrowView = QAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+            }
+            arrowView?.annotation = annotation
+            arrowView?.image = TrackArrowRenderer.image(bearing: arrow.bearing)
+            arrowView?.canShowCallout = false
+            return arrowView
+        }
         guard let point = annotation as? QPointAnnotation else { return nil }
         let identifier = "CityClusterPin"
         var view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
@@ -233,8 +280,15 @@ extension RootViewController: QMapViewDelegate {
         }
         guard let polyline = overlay as? QPolyline else { return nil }
         let view = QPolylineView(polyline: polyline)
-        view?.strokeColor = UIColor.systemBlue.withAlphaComponent(0.85)
-        view?.lineWidth = 5
+        if glowPolylineIDs.contains(ObjectIdentifier(polyline)) {
+            // 底层光晕：暖橙半透明宽线，让动线在底图上更醒目
+            view?.strokeColor = UIColor.systemOrange.withAlphaComponent(0.22)
+            view?.lineWidth = 11
+        } else {
+            // 上层主线：细亮线，颜色与品牌暖橙一致
+            view?.strokeColor = UIColor(red: 1.0, green: 0.55, blue: 0.15, alpha: 0.95)
+            view?.lineWidth = 3.5
+        }
         return view
     }
 
@@ -279,6 +333,44 @@ private final class OverlayContainerView: UIView {
         // 底部统计栏区域：只占中间一小块胶囊，交给 SwiftUI 的 statsBar（本身不拦截点击也无所谓）
         // 其余地图区域：返回 nil，让事件穿透给地图。
         return nil
+    }
+}
+
+/// 动线方向箭头标注：承载连线方位角，点击时不展开照片
+private final class TrackArrowAnnotation: QPointAnnotation {
+    var bearing: Double = 0
+}
+
+/// 用 Core Graphics 生成按方位角旋转的渐变三角箭头（动线的「射向」感）
+private enum TrackArrowRenderer {
+    static func image(bearing: Double) -> UIImage {
+        let size = CGSize(width: 22, height: 22)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { context in
+            let ctx = context.cgContext
+            ctx.translateBy(x: size.width / 2, y: size.height / 2)
+            // bearing 是罗盘角（正北 0°，顺时针）；Core Graphics y 轴向下，直接按角度旋转即可
+            ctx.rotate(by: CGFloat(bearing) * .pi / 180)
+
+            // 外层白色描边提升在复杂底图上的对比度
+            let arrow = UIBezierPath()
+            arrow.move(to: CGPoint(x: 0, y: -9))
+            arrow.addLine(to: CGPoint(x: 6.5, y: 6))
+            arrow.addLine(to: CGPoint(x: 0, y: 3))
+            arrow.addLine(to: CGPoint(x: -6.5, y: 6))
+            arrow.close()
+            UIColor.white.withAlphaComponent(0.9).setFill()
+            arrow.fill()
+
+            let inner = UIBezierPath()
+            inner.move(to: CGPoint(x: 0, y: -6))
+            inner.addLine(to: CGPoint(x: 4.2, y: 4.2))
+            inner.addLine(to: CGPoint(x: 0, y: 1.8))
+            inner.addLine(to: CGPoint(x: -4.2, y: 4.2))
+            inner.close()
+            UIColor.systemOrange.setFill()
+            inner.fill()
+        }
     }
 }
 

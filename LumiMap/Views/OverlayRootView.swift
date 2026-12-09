@@ -83,7 +83,7 @@ struct OverlayRootView: View {
         HStack(spacing: 24) {
             statItem(value: viewModel.filteredSpots.count, label: "张照片")
             statItem(value: viewModel.clusters.count, label: viewModel.clusterLevel.unitLabel)
-            statItem(value: viewModel.trackSegments().count, label: "段轨迹")
+            statItem(value: viewModel.trackLinkCount, label: "段轨迹")
         }
         .padding()
         .background(.ultraThinMaterial, in: Capsule())

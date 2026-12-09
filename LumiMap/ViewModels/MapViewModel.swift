@@ -47,37 +47,23 @@ final class MapViewModel: ObservableObject {
         return years.sorted(by: >)
     }
 
-    /// 生成轨迹线段：按「汇聚点时间」升序连接汇聚点，不连接照片原始坐标。
-    /// 汇聚点时间 = 该汇聚点内所有照片最早一张的拍摄时间。
-    /// 分段规则：按年份分组，不同年份的轨迹断开（呼应「按年回看」），
-    ///          同一年内相邻汇聚点间隔过大时也断开，形成多段真实旅程。
-    /// 用户可在界面隐藏/显示轨迹（showTrack）。
-    func trackSegments(yearGapThreshold: TimeInterval = 120 * 24 * 3600) -> [[CLLocationCoordinate2D]] {
+    /// 生成轨迹：把「全部汇聚点」按汇聚点时间升序连成一条完整动线。
+    /// 汇聚点时间 = 该汇聚点内所有照片最早一张的拍摄时间（1→2→…→N）。
+    /// 不再按年份/间隔拆段——用户要的是所有汇聚点依次相连，不连接照片原始坐标。
+    /// 用户隐藏轨迹时返回空。
+    func trackSegments() -> [[CLLocationCoordinate2D]] {
         guard showTrack else { return [] }
         let ordered = clusters.sorted {
             ($0.earliestDate ?? Date.distantFuture) < ($1.earliestDate ?? Date.distantFuture)
         }
         guard ordered.count >= 2 else { return [] }
+        return [ordered.map { $0.coordinate }]
+    }
 
-        let calendar = Calendar.current
-        var segments: [[CLLocationCoordinate2D]] = []
-        var current: [CLLocationCoordinate2D] = []
-        var lastDate: Date?
-
-        for cluster in ordered {
-            guard let date = cluster.earliestDate else { continue }
-            let sameYear = lastDate.map { calendar.component(.year, from: $0)
-                == calendar.component(.year, from: date) } ?? true
-            let withinGap = lastDate.map { date.timeIntervalSince($0) <= yearGapThreshold } ?? true
-            if !sameYear || !withinGap, current.count >= 2 {
-                segments.append(current)
-                current = []
-            }
-            current.append(cluster.coordinate)
-            lastDate = date
-        }
-        if current.count >= 2 { segments.append(current) }
-        return segments
+    /// 轨迹连接段数：N 个汇聚点 → N-1 段（统计栏用「段轨迹」展示）
+    var trackLinkCount: Int {
+        guard showTrack else { return 0 }
+        return max(0, clusters.count - 1)
     }
 
     /// 全部足迹的地图中心点
