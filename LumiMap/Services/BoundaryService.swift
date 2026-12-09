@@ -54,6 +54,48 @@ final class BoundaryService {
         }
     }
 
+    /// 按 GCJ-02 坐标反查所属省级行政区名称（点在多边形内判定）。
+    /// 直辖市/特别行政区优先匹配，避免坐标被外围省份的外环误判。
+    func provinceName(containing coordinate: CLLocationCoordinate2D) -> String? {
+        let data = load()
+        let priority = ["北京市", "天津市", "上海市", "重庆市",
+                        "香港特别行政区", "澳门特别行政区"]
+        let ordered = data.provinces.sorted { a, b in
+            let ai = priority.firstIndex { Self.matches(a.name, $0) } ?? priority.count
+            let bi = priority.firstIndex { Self.matches(b.name, $0) } ?? priority.count
+            return ai < bi
+        }
+        for feature in ordered {
+            for ring in feature.rings {
+                guard ring.count >= 3 else { continue }
+                let points = ring.compactMap { pair -> CLLocationCoordinate2D? in
+                    guard pair.count >= 2 else { return nil }
+                    return CLLocationCoordinate2D(latitude: pair[1], longitude: pair[0])
+                }
+                guard points.count >= 3, Self.contains(points, coordinate) else { continue }
+                return feature.name
+            }
+        }
+        return nil
+    }
+
+    /// 射线法：判断点是否在多边形环内（x=经度, y=纬度）
+    private static func contains(_ ring: [CLLocationCoordinate2D],
+                                 _ point: CLLocationCoordinate2D) -> Bool {
+        var inside = false
+        var j = ring.count - 1
+        for i in 0..<ring.count {
+            let xi = ring[i].longitude, yi = ring[i].latitude
+            let xj = ring[j].longitude, yj = ring[j].latitude
+            if (yi > point.latitude) != (yj > point.latitude),
+               point.longitude < (xj - xi) * (point.latitude - yi) / (yj - yi) + xi {
+                inside.toggle()
+            }
+            j = i
+        }
+        return inside
+    }
+
     private func load() -> BoundaryData {
         if let cached { return cached }
 

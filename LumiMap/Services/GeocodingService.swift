@@ -31,8 +31,9 @@ final class GeocodingService {
                 area = cached
             } else {
                 let resolved = await reverseGeocode(spot.coordinateWGS84)
-                cache[key] = resolved
-                area = resolved
+                let completed = fillMissingProvince(resolved, for: spot)
+                cache[key] = completed
+                area = completed
             }
 
             result.append(spotWithArea(spot, area: area))
@@ -81,6 +82,34 @@ final class GeocodingService {
                 ))
             }
         }
+    }
+
+    /// CLGeocoder 对直辖市（北京/上海/天津/重庆）常把 administrativeArea 留空，
+    /// 导致 province 缺失、按省聚合时回退成「中国」且无法点亮版图。
+    /// 这里用「城市名兜底 + 内置省界坐标反查」补全 province，避免再出现该问题。
+    private func fillMissingProvince(_ area: AdministrativeArea?,
+                                     for spot: PhotoSpot) -> AdministrativeArea? {
+        guard var area else { return nil }
+        let missing = area.province == nil || area.province?.isEmpty == true
+        let isCountry = area.province == area.country   // 某些系统把「中国」误填成 administrativeArea
+        guard missing || isCountry else { return area }
+
+        var filled: String?
+        if let city = area.city, Self.isMunicipality(city) {
+            // 直辖市：市即省，直接用城市名作为省级名称
+            filled = city
+        } else {
+            // 其余情况：用内置省级边界（GCJ-02）按坐标反查所属省份
+            filled = BoundaryService.shared.provinceName(containing: spot.coordinateGCJ02)
+        }
+        if let filled { area.province = filled }
+        return area
+    }
+
+    /// 四个直辖市（CLGeocoder 有时词义互换，两个方向都兼容）
+    private static func isMunicipality(_ city: String) -> Bool {
+        let municipalities = ["北京", "上海", "天津", "重庆"]
+        return municipalities.contains { city.contains($0) || $0.contains(city) }
     }
 
     private func cacheKey(for spot: PhotoSpot) -> String {
