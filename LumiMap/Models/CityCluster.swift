@@ -18,6 +18,11 @@ struct CityCluster: Identifiable, Hashable {
 
     var count: Int { spots.count }
 
+    /// 汇聚点时间：该汇聚点内所有照片最早一张的拍摄时间
+    var earliestDate: Date? {
+        spots.map(\.creationDate).min()
+    }
+
     /// 按拍摄时间升序的照片
     var sortedSpots: [PhotoSpot] {
         spots.sorted { $0.creationDate < $1.creationDate }

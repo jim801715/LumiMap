@@ -46,38 +46,28 @@ final class MapViewModel: ObservableObject {
         return years.sorted(by: >)
     }
 
-    /// 生成轨迹线段：只连接当前聚合级别的聚合点，不连接照片原始坐标。
-    /// 同一聚合点连续出现时只保留一个节点；相邻节点间隔过大则断开。
-    /// - Parameter gapThreshold: 相邻节点最大时间间隔（秒），默认 12 小时
-    func trackSegments(gapThreshold: TimeInterval = 12 * 3600) -> [[CLLocationCoordinate2D]] {
-        let currentClusters = clusters
-        guard !currentClusters.isEmpty else { return [] }
+    /// 生成轨迹线段：按「汇聚点时间」升序连接各汇聚点，不连接照片原始坐标。
+    /// 汇聚点时间 = 该汇聚点内所有照片最早一张的拍摄时间。
+    /// - Parameter gapThreshold: 相邻汇聚点最大时间间隔（秒）；默认 30 天，
+    ///   仅用于断开跨年份的极端间隔，正常多次旅行会连成完整轨迹。
+    func trackSegments(gapThreshold: TimeInterval = 30 * 24 * 3600) -> [[CLLocationCoordinate2D]] {
+        let ordered = clusters.sorted {
+            ($0.earliestDate ?? Date.distantFuture) < ($1.earliestDate ?? Date.distantFuture)
+        }
+        guard !ordered.isEmpty else { return [] }
 
-        let centerByName: [String: CLLocationCoordinate2D] = Dictionary(
-            uniqueKeysWithValues: currentClusters.map { ($0.name, $0.coordinate) }
-        )
-
-        let sorted = filteredSpots.sorted { $0.creationDate < $1.creationDate }
         var segments: [[CLLocationCoordinate2D]] = []
         var current: [CLLocationCoordinate2D] = []
-        var lastKey: String?
         var lastDate: Date?
 
-        for spot in sorted {
-            let key = spot.area?.name(for: clusterLevel) ?? spot.displayCity
-            guard let center = centerByName[key] else { continue }
-            // 连续照片落在同一聚合点：不重复连线
-            if key == lastKey { continue }
-
-            if let last = lastDate,
-               spot.creationDate.timeIntervalSince(last) > gapThreshold {
+        for cluster in ordered {
+            guard let date = cluster.earliestDate else { continue }
+            if let last = lastDate, date.timeIntervalSince(last) > gapThreshold {
                 if current.count >= 2 { segments.append(current) }
                 current = []
             }
-
-            current.append(center)
-            lastKey = key
-            lastDate = spot.creationDate
+            current.append(cluster.coordinate)
+            lastDate = date
         }
 
         if current.count >= 2 { segments.append(current) }

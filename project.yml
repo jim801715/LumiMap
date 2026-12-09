@@ -42,6 +42,7 @@ targets:
           - "LumiMap/Views/MapView.swift"
     resources:
       - path: LumiMap/Resources/Assets.xcassets
+      - path: LumiMap/Resources/Boundaries.json
     info:
       path: LumiMap/App/Info.plist
       properties:

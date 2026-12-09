@@ -24,7 +24,6 @@ final class RootViewController: UIViewController {
     private var clusterLookup: [String: CityCluster] = [:]
     private var currentClusters: [CityCluster] = []
     private var currentSegments: [[CLLocationCoordinate2D]] = []
-    private var haloOverlayIDs: Set<ObjectIdentifier> = []   // 点亮光圈（区别于轨迹线）
 
     // MARK: - 生命周期
     override func viewDidLoad() {
@@ -115,7 +114,8 @@ final class RootViewController: UIViewController {
         let segments = viewModel.trackSegments()
         currentClusters = clusters
         currentSegments = segments
-        clusterLookup = Dictionary(uniqueKeysWithValues: clusters.map { ($0.id, $0) })
+        // annotation.title 用的是行政区名称，查找键必须与之保持一致
+        clusterLookup = Dictionary(uniqueKeysWithValues: clusters.map { ($0.name, $0) })
 
         if let annotations = mapView.annotations {
             mapView.removeAnnotations(annotations)
@@ -123,15 +123,18 @@ final class RootViewController: UIViewController {
         if let overlays = mapView.overlays as? [QOverlay] {
             mapView.removeOverlays(overlays)
         }
-        haloOverlayIDs.removeAll()
-
-        // 点亮光圈（FR-11）：按当前聚合级别，在每个聚合点画一个高亮圆环
+        // 点亮行政区版图（FR-11）：按当前聚合级别填充对应行政区的真实边界
         for cluster in clusters {
-            var ring = Self.circleCoordinates(center: cluster.coordinate,
-                                              radius: cluster.level.haloRadius)
-            guard let halo = QPolyline(coordinates: &ring, count: UInt(ring.count)) else { continue }
-            haloOverlayIDs.insert(ObjectIdentifier(halo))
-            mapView.add(halo)
+            // 区级别内置数据精确到市级，用照片所属城市点亮
+            let areaName = cluster.level == .district
+                ? (cluster.spots.first?.area?.city ?? cluster.name)
+                : cluster.name
+            for ring in BoundaryService.shared.rings(for: cluster.level, name: areaName) {
+                var coordinates = ring
+                guard let polygon = QPolygon(coordinates: &coordinates,
+                                             count: UInt(coordinates.count)) else { continue }
+                mapView.add(polygon)
+            }
         }
 
         // 轨迹（FR-04）：只连接聚合点，不按照片原始坐标
@@ -154,24 +157,6 @@ final class RootViewController: UIViewController {
         if let center = viewModel.mapCenter {
             mapView.setCenter(center, animated: true)
         }
-    }
-
-    /// 生成圆环坐标（本地计算，不调用任何在线服务）
-    private static func circleCoordinates(center: CLLocationCoordinate2D,
-                                          radius: CLLocationDistance,
-                                          count: Int = 48) -> [CLLocationCoordinate2D] {
-        let latDelta = radius / 111_000.0
-        let lonDelta = radius / (111_000.0 * max(0.01, cos(center.latitude * .pi / 180)))
-        var result: [CLLocationCoordinate2D] = []
-        result.reserveCapacity(count + 1)
-        for i in 0...count {
-            let angle = Double(i) / Double(count) * 2 * .pi
-            result.append(CLLocationCoordinate2D(
-                latitude: center.latitude + latDelta * sin(angle),
-                longitude: center.longitude + lonDelta * cos(angle)
-            ))
-        }
-        return result
     }
 
     // MARK: - 弹窗
@@ -213,15 +198,19 @@ extension RootViewController: QMapViewDelegate {
         return view
     }
 
-    /// 轨迹样式
+    /// 点亮版图（面）与轨迹（线）的样式
     func mapView(_ mapView: QMapView, viewFor overlay: QOverlay) -> QOverlayView? {
+        if let polygon = overlay as? QPolygon {
+            guard let view = QPolygonView(polygon: polygon) else { return nil }
+            view.fillColor = UIColor.systemOrange.withAlphaComponent(0.28)
+            view.strokeColor = UIColor.systemOrange.withAlphaComponent(0.85)
+            view.lineWidth = 2
+            return view
+        }
         guard let polyline = overlay as? QPolyline else { return nil }
         let view = QPolylineView(polyline: polyline)
-        let isHalo = haloOverlayIDs.contains(ObjectIdentifier(polyline))
-        view?.strokeColor = isHalo
-            ? UIColor.systemOrange.withAlphaComponent(0.45)
-            : UIColor.systemBlue.withAlphaComponent(0.75)
-        view?.lineWidth = isHalo ? 10 : 4
+        view?.strokeColor = UIColor.systemBlue.withAlphaComponent(0.85)
+        view?.lineWidth = 5
         return view
     }
 
@@ -269,24 +258,48 @@ private final class OverlayContainerView: UIView {
     }
 }
 
-/// 用 Core Graphics 生成聚合标记图片
+/// 用 Core Graphics 生成「小旗 + 计数圆点」聚合标记
 private enum ClusterPinRenderer {
     static func image(text: String) -> UIImage {
-        let size = CGSize(width: 44, height: 44)
+        let size = CGSize(width: 52, height: 62)
         let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { ctx in
-            UIColor.systemBlue.setFill()
-            let rect = CGRect(origin: .zero, size: size)
-            UIBezierPath(ovalIn: rect).fill()
+        return renderer.image { _ in
+            // 旗杆
+            UIColor.white.setStroke()
+            let pole = UIBezierPath()
+            pole.move(to: CGPoint(x: 20, y: 22))
+            pole.addLine(to: CGPoint(x: 20, y: 4))
+            pole.lineWidth = 3
+            pole.lineCapStyle = .round
+            pole.stroke()
 
+            // 橙色旗面
+            UIColor.systemOrange.setFill()
+            let flag = UIBezierPath()
+            flag.move(to: CGPoint(x: 20, y: 5))
+            flag.addLine(to: CGPoint(x: 44, y: 12))
+            flag.addLine(to: CGPoint(x: 20, y: 19))
+            flag.close()
+            flag.fill()
+
+            // 蓝色计数圆点（圆心即地图锚点）
+            let circleRect = CGRect(x: 8, y: 14, width: 36, height: 36)
+            UIColor.systemBlue.setFill()
+            UIBezierPath(ovalIn: circleRect).fill()
+            UIColor.white.setStroke()
+            let border = UIBezierPath(ovalIn: circleRect.insetBy(dx: 1, dy: 1))
+            border.lineWidth = 2
+            border.stroke()
+
+            // 照片数量
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 16, weight: .semibold),
+                .font: UIFont.systemFont(ofSize: 15, weight: .bold),
                 .foregroundColor: UIColor.white
             ]
             let str = NSString(string: text)
             let textSize = str.size(withAttributes: attributes)
             let textRect = CGRect(x: (size.width - textSize.width) / 2,
-                                  y: (size.height - textSize.height) / 2,
+                                  y: circleRect.midY - textSize.height / 2,
                                   width: textSize.width,
                                   height: textSize.height)
             str.draw(in: textRect, withAttributes: attributes)
