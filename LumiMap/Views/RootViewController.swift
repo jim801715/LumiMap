@@ -24,7 +24,8 @@ final class RootViewController: UIViewController {
     private var clusterLookup: [String: CityCluster] = [:]
     private var currentClusters: [CityCluster] = []
     private var currentSegments: [[CLLocationCoordinate2D]] = []
-    private var trackArrowAnnotations: [QPointAnnotation] = []   // 动线箭头（按连线方向旋转）
+    private var flowDots: [FlowDotAnnotation] = []                // 沿连线流动的发光点
+    private var flowDisplayLink: CADisplayLink?                   // 驱动光点逐帧移动
     private var glowPolylineIDs = Set<ObjectIdentifier>()         // 底层发光宽线（动线光晕）
 
     // MARK: - 生命周期
@@ -38,6 +39,34 @@ final class RootViewController: UIViewController {
 
         Task { @MainActor in
             await viewModel.loadSpots()
+        }
+        startFlowAnimation()
+    }
+
+    deinit {
+        flowDisplayLink?.invalidate()
+    }
+
+    /// 用 CADisplayLink 每帧推进各连线上的光点：从 A 线性插值到 B，到终点后回到起点循环。
+    /// 直接改 QPointAnnotation.coordinate 地图会实时刷新标注位置（腾讯 SDK 支持）。
+    private func startFlowAnimation() {
+        let link = CADisplayLink(target: self, selector: #selector(advanceFlowDots(_:)))
+        if #available(iOS 15.0, *) { link.preferredFramesPerSecond = 30 }
+        link.add(to: .main, forMode: .common)
+        flowDisplayLink = link
+    }
+
+    @objc private func advanceFlowDots(_ link: CADisplayLink) {
+        guard !flowDots.isEmpty else { return }
+        let dt = link.duration * TimeInterval(link.frameInterval)
+        for dot in flowDots {
+            dot.progress += dt / dot.secondsPerLap
+            if dot.progress >= 1 { dot.progress = fmod(dot.progress, 1) }
+            let t = dot.progress
+            dot.coordinate = CLLocationCoordinate2D(
+                latitude: dot.from.latitude + (dot.to.latitude - dot.from.latitude) * t,
+                longitude: dot.from.longitude + (dot.to.longitude - dot.from.longitude) * t
+            )
         }
     }
 
@@ -89,16 +118,6 @@ final class RootViewController: UIViewController {
         let setterName = "set" + key.prefix(1).uppercased() + String(key.dropFirst()) + ":"
         guard map.responds(to: NSSelectorFromString(setterName)) else { return }
         map.setValue(enabled, forKey: key)
-    }
-
-    /// 由 from 指向 to 的罗盘方位角（度，正北=0，顺时针）。用于旋转动线箭头。
-    private static func bearing(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D) -> Double {
-        let lat1 = from.latitude * .pi / 180
-        let lat2 = to.latitude * .pi / 180
-        let dLon = (to.longitude - from.longitude) * .pi / 180
-        let y = sin(dLon) * cos(lat2)
-        let x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
-        return atan2(y, x) * 180 / .pi
     }
 
     // MARK: - SwiftUI 覆盖层（无 Representable）
@@ -165,7 +184,7 @@ final class RootViewController: UIViewController {
         if let overlays = mapView.overlays as? [QOverlay] {
             mapView.removeOverlays(overlays)
         }
-        trackArrowAnnotations.removeAll()
+        flowDots.removeAll()
         glowPolylineIDs.removeAll()
         // 点亮行政区版图（FR-11）：按当前聚合级别填充对应行政区的真实边界
         for cluster in clusters {
@@ -191,8 +210,8 @@ final class RootViewController: UIViewController {
         }
 
         // 轨迹（FR-04）：所有汇聚点按时间升序连成一条动线，只连汇聚点不按照片原始坐标。
-        // 每层连线画两条叠在一起的 QPolyline：底层宽而淡的光晕 + 上层细亮线；
-        // 相邻两点之间按方向放置旋转箭头，形成「1 射向 2、2 射向 3」的动线感。
+        // 每条连线画两条叠在一起的 QPolyline：底层宽而淡的光晕 + 上层细亮直线打底；
+        // 每条连线上再放一个发光点，沿 A→B 循环流动，形成「点从 A 走向 B」的动态效果。
         for segment in segments where segment.count >= 2 {
             // 先加底层光晕，后加主线，保证主线绘制在上层
             for isGlow in [true, false] {
@@ -202,19 +221,20 @@ final class RootViewController: UIViewController {
                 if isGlow { glowPolylineIDs.insert(ObjectIdentifier(polyline)) }
                 mapView.add(polyline)
             }
-            // 方向箭头：放在相邻两点之间约 60% 处（避开旗子），朝向下一个汇聚点
+            // 流水光点：每条相邻连线一个，从 A 流向 B，循环播放
             for i in 0..<(segment.count - 1) {
+                let dot = FlowDotAnnotation()
+                dot.from = segment[i]
+                dot.to = segment[i + 1]
+                // 距离越长，一圈用时越久，保证不同长度连线上的光点速度观感一致
                 let from = segment[i], to = segment[i + 1]
-                let ratio = 0.6
-                let coordinate = CLLocationCoordinate2D(
-                    latitude: from.latitude + (to.latitude - from.latitude) * ratio,
-                    longitude: from.longitude + (to.longitude - from.longitude) * ratio
-                )
-                let arrow = TrackArrowAnnotation()
-                arrow.coordinate = coordinate
-                arrow.bearing = Self.bearing(from: from, to: to)
-                trackArrowAnnotations.append(arrow)
-                mapView.addAnnotation(arrow)
+                let distance = CLLocation(latitude: from.latitude, longitude: from.longitude)
+                    .distance(from: CLLocation(latitude: to.latitude, longitude: to.longitude))
+                dot.secondsPerLap = max(2.0, min(8.0, distance / 30_000)) // 30 m/s 观感
+                dot.progress = Double(i) / Double(segment.count)          // 错开起点，避免同步闪烁
+                dot.coordinate = from
+                flowDots.append(dot)
+                mapView.addAnnotation(dot)
             }
         }
 
@@ -257,17 +277,17 @@ extension RootViewController: QMapViewDelegate {
 
     /// 自定义聚合标记样式：小旗上直接写数字，下方显示行政区名字
     func mapView(_ mapView: QMapView, viewFor annotation: QAnnotation) -> QAnnotationView? {
-        // 动线箭头：按连线方向旋转的三角箭头，不参与点击展开照片
-        if let arrow = annotation as? TrackArrowAnnotation {
-            let identifier = "TrackFlowArrow"
-            var arrowView = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
-            if arrowView == nil {
-                arrowView = QAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+        // 动线光点：沿直线循环流动的发光点，不参与点击展开照片
+        if annotation is FlowDotAnnotation {
+            let identifier = "TrackFlowDot"
+            var dotView = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
+            if dotView == nil {
+                dotView = QAnnotationView(annotation: annotation, reuseIdentifier: identifier)
             }
-            arrowView?.annotation = annotation
-            arrowView?.image = TrackArrowRenderer.image(bearing: arrow.bearing)
-            arrowView?.canShowCallout = false
-            return arrowView
+            dotView?.annotation = annotation
+            dotView?.image = FlowDotRenderer.image
+            dotView?.canShowCallout = false
+            return dotView
         }
         guard let point = annotation as? QPointAnnotation else { return nil }
         let identifier = "CityClusterPin"
@@ -358,42 +378,32 @@ private final class OverlayContainerView: UIView {
     }
 }
 
-/// 动线方向箭头标注：承载连线方位角，点击时不展开照片
-private final class TrackArrowAnnotation: QPointAnnotation {
-    var bearing: Double = 0
+/// 动线光点标注：记录该光点所在的连线（from→to）与动画进度，点击时不展开照片
+private final class FlowDotAnnotation: QPointAnnotation {
+    var from = CLLocationCoordinate2D()
+    var to = CLLocationCoordinate2D()
+    var progress: Double = 0        // 0→1，循环
+    var secondsPerLap: TimeInterval = 3
 }
 
-/// 用 Core Graphics 生成按方位角旋转的渐变三角箭头（动线的「射向」感）
-private enum TrackArrowRenderer {
-    static func image(bearing: Double) -> UIImage {
-        let size = CGSize(width: 22, height: 22)
+/// 用 Core Graphics 生成带光晕的暖橙光点（在直线上流动）
+private enum FlowDotRenderer {
+    static let image: UIImage = {
+        let size = CGSize(width: 20, height: 20)
         let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { context in
-            let ctx = context.cgContext
-            ctx.translateBy(x: size.width / 2, y: size.height / 2)
-            // bearing 是罗盘角（正北 0°，顺时针）；Core Graphics y 轴向下，直接按角度旋转即可
-            ctx.rotate(by: CGFloat(bearing) * .pi / 180)
-
-            // 外层白色描边提升在复杂底图上的对比度
-            let arrow = UIBezierPath()
-            arrow.move(to: CGPoint(x: 0, y: -9))
-            arrow.addLine(to: CGPoint(x: 6.5, y: 6))
-            arrow.addLine(to: CGPoint(x: 0, y: 3))
-            arrow.addLine(to: CGPoint(x: -6.5, y: 6))
-            arrow.close()
-            UIColor.white.withAlphaComponent(0.9).setFill()
-            arrow.fill()
-
-            let inner = UIBezierPath()
-            inner.move(to: CGPoint(x: 0, y: -6))
-            inner.addLine(to: CGPoint(x: 4.2, y: 4.2))
-            inner.addLine(to: CGPoint(x: 0, y: 1.8))
-            inner.addLine(to: CGPoint(x: -4.2, y: 4.2))
-            inner.close()
+        return renderer.image { _ in
+            // 外层柔光
+            UIColor.systemOrange.withAlphaComponent(0.18).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 1, y: 1, width: 18, height: 18)).fill()
+            UIColor.systemOrange.withAlphaComponent(0.35).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 4, y: 4, width: 12, height: 12)).fill()
+            // 白色描边 + 橙色内核，保证在任意底图上都醒目
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 6, y: 6, width: 8, height: 8)).fill()
             UIColor.systemOrange.setFill()
-            inner.fill()
+            UIBezierPath(ovalIn: CGRect(x: 7.5, y: 7.5, width: 5, height: 5)).fill()
         }
-    }
+    }()
 }
 
 /// 用 Core Graphics 生成「数字直接写在旗面 + 行政区名字」聚合标记
