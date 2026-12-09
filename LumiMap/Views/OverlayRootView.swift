@@ -66,9 +66,6 @@ struct OverlayRootView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("拾光地图")
                     .font(.title2.bold())
-                Text("照片记得，你走过的地方。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             Spacer()
             Button {

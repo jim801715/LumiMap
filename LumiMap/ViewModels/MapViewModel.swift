@@ -46,32 +46,19 @@ final class MapViewModel: ObservableObject {
         return years.sorted(by: >)
     }
 
-    /// 生成轨迹线段：按「汇聚点时间」升序连接各汇聚点，不连接照片原始坐标。
+    /// 生成轨迹线段：按「汇聚点时间」升序把所有汇聚点连成一条轨迹，不连接照片原始坐标。
     /// 汇聚点时间 = 该汇聚点内所有照片最早一张的拍摄时间。
-    /// - Parameter gapThreshold: 相邻汇聚点最大时间间隔（秒）；默认 30 天，
-    ///   仅用于断开跨年份的极端间隔，正常多次旅行会连成完整轨迹。
-    func trackSegments(gapThreshold: TimeInterval = 30 * 24 * 3600) -> [[CLLocationCoordinate2D]] {
+    /// 不再按时间间隔断开——用户要求按时间顺序把所有汇聚点连起来，跨年份也连成一条完整轨迹。
+    func trackSegments() -> [[CLLocationCoordinate2D]] {
         let ordered = clusters.sorted {
             ($0.earliestDate ?? Date.distantFuture) < ($1.earliestDate ?? Date.distantFuture)
         }
-        guard !ordered.isEmpty else { return [] }
-
-        var segments: [[CLLocationCoordinate2D]] = []
-        var current: [CLLocationCoordinate2D] = []
-        var lastDate: Date?
-
-        for cluster in ordered {
-            guard let date = cluster.earliestDate else { continue }
-            if let last = lastDate, date.timeIntervalSince(last) > gapThreshold {
-                if current.count >= 2 { segments.append(current) }
-                current = []
-            }
-            current.append(cluster.coordinate)
-            lastDate = date
+        let points = ordered.compactMap { cluster -> CLLocationCoordinate2D? in
+            guard cluster.earliestDate != nil else { return nil }
+            return cluster.coordinate
         }
-
-        if current.count >= 2 { segments.append(current) }
-        return segments
+        guard points.count >= 2 else { return [] }
+        return [points]
     }
 
     /// 全部足迹的地图中心点
