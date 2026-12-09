@@ -52,11 +52,23 @@ final class RootViewController: UIViewController {
         mapView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         mapView.delegate = self
         mapView.zoomLevel = 10
+        // 固定地图：只允许双指捏合缩放，禁止平移/旋转/倾斜，避免误触导致地图歪斜。
+        // 用 KVC + responds 检查，兼容不同 SDK 版本对 BOOL 属性的 Swift 桥接差异。
+        Self.setGesture("scrollEnabled", enabled: false, on: mapView)
+        Self.setGesture("rotateEnabled", enabled: false, on: mapView)
+        Self.setGesture("overlookingEnabled", enabled: false, on: mapView)
+        Self.setGesture("zoomEnabled", enabled: true, on: mapView)
         mapView.showsUserLocation = false      // 保护隐私：不显示用户实时位置
         // 先关闭离线开关：未下载离线包时开启可能让 SDK 进入只走离线的状态，
         // 导致在线底图不加载（底图空白）。诊断版确保在线底图优先，验证通过后再评估离线功能。
         mapView.isOfflineMapEnable = false
         view.addSubview(mapView)
+    }
+
+    /// 通过 KVC 设置地图手势开关，避免不同 SDK 版本 BOOL 属性桥接名差异导致编译失败
+    private static func setGesture(_ key: String, enabled: Bool, on map: QMapView) {
+        guard map.responds(to: NSSelectorFromString(key)) else { return }
+        map.setValue(enabled, forKey: key)
     }
 
     // MARK: - SwiftUI 覆盖层（无 Representable）
@@ -92,9 +104,9 @@ final class RootViewController: UIViewController {
     private func bindViewModel() {
         // 聚合点 / 轨迹 / 中心：照片、时间筛选、聚合级别任一变化都重绘地图
         viewModel.$allSpots
-            .combineLatest(viewModel.$timeFilter, viewModel.$clusterLevel)
+            .combineLatest(viewModel.$timeFilter, viewModel.$clusterLevel, viewModel.$showTrack)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _, _, _ in
+            .sink { [weak self] _, _, _, _ in
                 self?.renderMap()
             }
             .store(in: &cancellables)

@@ -19,7 +19,8 @@ struct ContentView: View {
             // 顶部控制层
             VStack(spacing: 0) {
                 titleBar
-                TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears)
+                TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears,
+                               showTrack: $viewModel.showTrack)
                     .background(Color(.systemBackground).opacity(0.95))
                 Spacer()
                 statsBar

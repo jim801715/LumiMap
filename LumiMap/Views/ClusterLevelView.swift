@@ -24,7 +24,9 @@ struct ClusterLevelView: View {
                         .font(.caption.weight(.medium))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(level == item ? Color.orange : Color(.tertiarySystemFill))
+                        .background(level == item
+                                    ? Color.orange.opacity(0.75)
+                                    : Color(.tertiarySystemFill).opacity(0.5))
                         .foregroundStyle(level == item ? .white : .primary)
                         .cornerRadius(12)
                 }

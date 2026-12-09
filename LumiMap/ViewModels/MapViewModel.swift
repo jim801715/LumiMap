@@ -22,6 +22,7 @@ final class MapViewModel: ObservableObject {
     @Published var showPermissionAlert = false      // 是否显示权限提示
     @Published var errorMessage: String?            // 错误信息
     @Published var mapDiagnostic = "地图初始化中…"   // 地图 SDK 诊断状态（排查底图空白用）
+    @Published var showTrack = true                  // 是否显示时间轨迹（用户可切换）
 
     // MARK: - 服务
     private let photoService = PhotoLibraryService.shared
@@ -46,19 +47,37 @@ final class MapViewModel: ObservableObject {
         return years.sorted(by: >)
     }
 
-    /// 生成轨迹线段：按「汇聚点时间」升序把所有汇聚点连成一条轨迹，不连接照片原始坐标。
+    /// 生成轨迹线段：按「汇聚点时间」升序连接汇聚点，不连接照片原始坐标。
     /// 汇聚点时间 = 该汇聚点内所有照片最早一张的拍摄时间。
-    /// 不再按时间间隔断开——用户要求按时间顺序把所有汇聚点连起来，跨年份也连成一条完整轨迹。
-    func trackSegments() -> [[CLLocationCoordinate2D]] {
+    /// 分段规则：按年份分组，不同年份的轨迹断开（呼应「按年回看」），
+    ///          同一年内相邻汇聚点间隔过大时也断开，形成多段真实旅程。
+    /// 用户可在界面隐藏/显示轨迹（showTrack）。
+    func trackSegments(yearGapThreshold: TimeInterval = 120 * 24 * 3600) -> [[CLLocationCoordinate2D]] {
+        guard showTrack else { return [] }
         let ordered = clusters.sorted {
             ($0.earliestDate ?? Date.distantFuture) < ($1.earliestDate ?? Date.distantFuture)
         }
-        let points = ordered.compactMap { cluster -> CLLocationCoordinate2D? in
-            guard cluster.earliestDate != nil else { return nil }
-            return cluster.coordinate
+        guard ordered.count >= 2 else { return [] }
+
+        let calendar = Calendar.current
+        var segments: [[CLLocationCoordinate2D]] = []
+        var current: [CLLocationCoordinate2D] = []
+        var lastDate: Date?
+
+        for cluster in ordered {
+            guard let date = cluster.earliestDate else { continue }
+            let sameYear = lastDate.map { calendar.component(.year, from: $0)
+                == calendar.component(.year, from: date) } ?? true
+            let withinGap = lastDate.map { date.timeIntervalSince($0) <= yearGapThreshold } ?? true
+            if !sameYear || !withinGap, current.count >= 2 {
+                segments.append(current)
+                current = []
+            }
+            current.append(cluster.coordinate)
+            lastDate = date
         }
-        guard points.count >= 2 else { return [] }
-        return [points]
+        if current.count >= 2 { segments.append(current) }
+        return segments
     }
 
     /// 全部足迹的地图中心点

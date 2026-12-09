@@ -10,6 +10,7 @@ import SwiftUI
 struct TimeFilterView: View {
     @Binding var filter: TimeFilter
     let years: [Int]
+    @Binding var showTrack: Bool
 
     @State private var showCustomRange = false
     @State private var startDate = Date()
@@ -44,7 +45,9 @@ struct TimeFilterView: View {
                                     .font(.caption)
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
-                                    .background(isMonth(selectedYear, month) ? Color.blue : Color(.tertiarySystemFill))
+                                    .background(isMonth(selectedYear, month)
+                                                ? Color.blue.opacity(0.7)
+                                                : Color(.tertiarySystemFill).opacity(0.5))
                                     .foregroundStyle(isMonth(selectedYear, month) ? .white : .primary)
                                     .cornerRadius(14)
                             }
@@ -55,7 +58,7 @@ struct TimeFilterView: View {
                 }
             }
 
-            // 自定义时间段按钮
+            // 自定义时间段按钮 + 轨迹显示开关
             HStack {
                 Button {
                     showCustomRange = true
@@ -72,6 +75,17 @@ struct TimeFilterView: View {
                 Text(filter.label)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Button {
+                    showTrack.toggle()
+                } label: {
+                    Label(showTrack ? "隐藏轨迹" : "显示轨迹",
+                          systemImage: showTrack ? "eye" : "eye.slash")
+                        .font(.caption)
+                        .foregroundStyle(showTrack ? .blue : .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(showTrack ? "隐藏轨迹" : "显示轨迹")
             }
             .padding(.horizontal)
         }
@@ -84,7 +98,7 @@ struct TimeFilterView: View {
                 .font(.subheadline.weight(.medium))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 7)
-                .background(isSelected ? Color.blue : Color(.tertiarySystemFill))
+                .background(isSelected ? Color.blue.opacity(0.7) : Color(.tertiarySystemFill).opacity(0.5))
                 .foregroundStyle(isSelected ? .white : .primary)
                 .cornerRadius(16)
         }

@@ -26,9 +26,10 @@ struct OverlayRootView: View {
                 VStack(spacing: 6) {
                     titleBar
                     ClusterLevelView(level: $viewModel.clusterLevel)
-                    TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears)
+                    TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears,
+                                   showTrack: $viewModel.showTrack)
                 }
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
 
@@ -85,7 +86,7 @@ struct OverlayRootView: View {
             statItem(value: viewModel.trackSegments().count, label: "段轨迹")
         }
         .padding()
-        .background(.regularMaterial, in: Capsule())
+        .background(.ultraThinMaterial, in: Capsule())
         .padding()
     }
 
