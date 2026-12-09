@@ -26,7 +26,6 @@ final class RootViewController: UIViewController {
     private var currentSegments: [[CLLocationCoordinate2D]] = []
     private var flowDots: [FlowDotAnnotation] = []                // 沿连线流动的发光点
     private var flowDisplayLink: CADisplayLink?                   // 驱动光点逐帧移动
-    private var glowPolylineIDs = Set<ObjectIdentifier>()         // 底层发光宽线（动线光晕）
 
     // MARK: - 生命周期
     override func viewDidLoad() {
@@ -185,7 +184,6 @@ final class RootViewController: UIViewController {
             mapView.removeOverlays(overlays)
         }
         flowDots.removeAll()
-        glowPolylineIDs.removeAll()
         // 点亮行政区版图（FR-11）：按当前聚合级别填充对应行政区的真实边界
         for cluster in clusters {
             let area = cluster.spots.first?.area
@@ -210,17 +208,13 @@ final class RootViewController: UIViewController {
         }
 
         // 轨迹（FR-04）：所有汇聚点按时间升序连成一条动线，只连汇聚点不按照片原始坐标。
-        // 每条连线画两条叠在一起的 QPolyline：底层宽而淡的光晕 + 上层细亮直线打底；
+        // 每条连线只画一条细橙色直线（不要两侧的光晕宽线）；
         // 每条连线上再放一个发光点，沿 A→B 循环流动，形成「点从 A 走向 B」的动态效果。
         for segment in segments where segment.count >= 2 {
-            // 先加底层光晕，后加主线，保证主线绘制在上层
-            for isGlow in [true, false] {
-                var coordinates = segment
-                guard let polyline = QPolyline(coordinates: &coordinates,
-                                               count: UInt(coordinates.count)) else { continue }
-                if isGlow { glowPolylineIDs.insert(ObjectIdentifier(polyline)) }
-                mapView.add(polyline)
-            }
+            var coordinates = segment
+            guard let polyline = QPolyline(coordinates: &coordinates,
+                                           count: UInt(coordinates.count)) else { continue }
+            mapView.add(polyline)
             // 流水光点：每条相邻连线一个，从 A 流向 B，循环播放
             for i in 0..<(segment.count - 1) {
                 let dot = FlowDotAnnotation()
@@ -318,15 +312,9 @@ extension RootViewController: QMapViewDelegate {
         }
         guard let polyline = overlay as? QPolyline else { return nil }
         let view = QPolylineView(polyline: polyline)
-        if glowPolylineIDs.contains(ObjectIdentifier(polyline)) {
-            // 底层光晕：暖橙半透明宽线，让动线在底图上更醒目
-            view?.strokeColor = UIColor.systemOrange.withAlphaComponent(0.22)
-            view?.lineWidth = 11
-        } else {
-            // 上层主线：细亮线，颜色与品牌暖橙一致
-            view?.strokeColor = UIColor(red: 1.0, green: 0.55, blue: 0.15, alpha: 0.95)
-            view?.lineWidth = 3.5
-        }
+        // 只保留中间一条细橙线，去掉两侧的光晕宽线
+        view?.strokeColor = UIColor(red: 1.0, green: 0.55, blue: 0.15, alpha: 0.95)
+        view?.lineWidth = 3.5
         return view
     }
 
