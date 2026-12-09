@@ -55,11 +55,9 @@ final class RootViewController: UIViewController {
         mapView.delegate = self
         mapView.zoomLevel = 10
         // 固定地图：只允许双指捏合缩放，禁止平移/旋转/倾斜，避免误触导致地图歪斜。
-        // 用 KVC + responds 检查，兼容不同 SDK 版本对 BOOL 属性的 Swift 桥接差异。
-        Self.setGesture("scrollEnabled", enabled: false, on: mapView)
-        Self.setGesture("rotateEnabled", enabled: false, on: mapView)
-        Self.setGesture("overlookingEnabled", enabled: false, on: mapView)
-        Self.setGesture("zoomEnabled", enabled: true, on: mapView)
+        // 注意：SDK 的 BOOL 属性用自定义 getter（isRotateEnabled 等），
+        // 必须检测 setter（setRotateEnabled:）而不是 getter，否则 responds 返回 NO 会静默跳过。
+        Self.applyFixedGestures(on: mapView)
         mapView.showsUserLocation = false      // 保护隐私：不显示用户实时位置
         // 先关闭离线开关：未下载离线包时开启可能让 SDK 进入只走离线的状态，
         // 导致在线底图不加载（底图空白）。诊断版确保在线底图优先，验证通过后再评估离线功能。
@@ -67,9 +65,28 @@ final class RootViewController: UIViewController {
         view.addSubview(mapView)
     }
 
-    /// 通过 KVC 设置地图手势开关，避免不同 SDK 版本 BOOL 属性桥接名差异导致编译失败
+    /// 固定地图手势：只留缩放。KVC 设置避免 Swift 桥接属性名差异导致编译失败。
+    /// 关键：SDK 的 BOOL 属性 getter 是 isRotateEnabled 等，必须用 setter 名检测，
+    /// 否则 responds(to:) 检查 getter 会失败、静默跳过导致地图仍可旋转。
+    private static func applyFixedGestures(on map: QMapView) {
+        setGesture("scrollEnabled", enabled: false, on: map)
+        setGesture("rotateEnabled", enabled: false, on: map)
+        setGesture("overlookingEnabled", enabled: false, on: map)
+        setGesture("zoomEnabled", enabled: true, on: map)
+        // 已发生过的旋转/倾斜归零，回到正北俯视
+        if map.responds(to: NSSelectorFromString("setRotation:")) {
+            map.setValue(0, forKey: "rotation")
+        }
+        if map.responds(to: NSSelectorFromString("setOverlooking:")) {
+            map.setValue(0, forKey: "overlooking")
+        }
+    }
+
     private static func setGesture(_ key: String, enabled: Bool, on map: QMapView) {
-        guard map.responds(to: NSSelectorFromString(key)) else { return }
+        // KVC 走 setter（setRotateEnabled: 等），setter 名稳定存在；
+        // 不能用 getter 名检测——SDK 声明的是 isRotateEnabled，responds 会返回 NO。
+        let setterName = "set" + key.prefix(1).uppercased() + String(key.dropFirst()) + ":"
+        guard map.responds(to: NSSelectorFromString(setterName)) else { return }
         map.setValue(enabled, forKey: key)
     }
 
@@ -308,9 +325,13 @@ extension RootViewController: QMapViewDelegate {
         Task { @MainActor in viewModel.mapDiagnostic = "鉴权失败: \(error.localizedDescription)" }
     }
     func mapViewInitComplete(_ mapView: QMapView) {
+        // SDK 初始化可能覆盖手势属性，初始化完成后再锁一次，确保地图固定正北、只能缩放
+        Self.applyFixedGestures(on: mapView)
         Task { @MainActor in viewModel.mapDiagnostic = "初始化完成，等待渲染" }
     }
     func mapViewFirstRenderDidComplete(_ mapView: QMapView) {
+        // 首帧渲染后再锁一次，防止 SDK 在渲染阶段重置手势开关
+        Self.applyFixedGestures(on: mapView)
         Task { @MainActor in viewModel.mapDiagnostic = "地图已渲染" }
     }
     func mapViewDidFailLoadingMap(_ mapView: QMapView, withError error: Error) {
