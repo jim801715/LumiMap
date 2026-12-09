@@ -25,6 +25,7 @@ struct OverlayRootView: View {
                 // 卡片四周透出地图——地图铺满全屏，控件浮于其上。
                 VStack(spacing: 6) {
                     titleBar
+                    ClusterLevelView(level: $viewModel.clusterLevel)
                     TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears)
                 }
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -87,7 +88,7 @@ struct OverlayRootView: View {
     private var statsBar: some View {
         HStack(spacing: 24) {
             statItem(value: viewModel.filteredSpots.count, label: "张照片")
-            statItem(value: viewModel.clusters.count, label: "个城市")
+            statItem(value: viewModel.clusters.count, label: viewModel.clusterLevel.unitLabel)
             statItem(value: viewModel.trackSegments().count, label: "段轨迹")
         }
         .padding()

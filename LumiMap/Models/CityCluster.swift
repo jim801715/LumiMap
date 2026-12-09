@@ -8,12 +8,13 @@
 import Foundation
 import CoreLocation
 
-/// 城市聚合标记（对应 FR-05 城市聚合与照片展开）
+/// 聚合标记（对应 FR-05 多级别聚合与照片展开）
 struct CityCluster: Identifiable, Hashable {
-    let id: String                    // 稳定标识：城市名
-    let name: String                  // 城市名
+    let id: String                    // 稳定标识：级别 + 行政区名
+    let name: String                  // 行政区名（国家/省/市/区）
+    let level: ClusterLevel           // 当前聚合级别
     let coordinate: CLLocationCoordinate2D  // 聚合中心点（GCJ-02）
-    var spots: [PhotoSpot]            // 该城市下的全部足迹点
+    var spots: [PhotoSpot]            // 该行政区下的全部足迹点
 
     var count: Int { spots.count }
 

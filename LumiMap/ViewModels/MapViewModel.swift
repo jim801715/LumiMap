@@ -13,9 +13,10 @@ import CoreLocation
 final class MapViewModel: ObservableObject {
 
     // MARK: - 发布状态
-    @Published var allSpots: [PhotoSpot] = []       // 全部足迹点（已反查城市）
+    @Published var allSpots: [PhotoSpot] = []       // 全部足迹点（已反查行政区）
     @Published var timeFilter: TimeFilter = .all    // 当前时间筛选
-    @Published var selectedCluster: CityCluster?    // 选中的城市聚合（点开看照片）
+    @Published var clusterLevel: ClusterLevel = .city // 聚合级别：国家/省/市/区，默认市
+    @Published var selectedCluster: CityCluster?    // 选中的聚合点（点开看照片）
     @Published var isLoading = false                // 是否扫描中
     @Published var progress: Double = 0             // 扫描进度
     @Published var showPermissionAlert = false      // 是否显示权限提示
@@ -34,9 +35,9 @@ final class MapViewModel: ObservableObject {
         allSpots.filter { timeFilter.contains($0.creationDate) }
     }
 
-    /// 当前显示的聚合标记
+    /// 当前聚合级别下的聚合标记
     var clusters: [CityCluster] {
-        clusterService.cluster(byCity: filteredSpots)
+        clusterService.cluster(spots: filteredSpots, level: clusterLevel)
     }
 
     /// 可用于筛选的年份列表（降序）
@@ -45,23 +46,40 @@ final class MapViewModel: ObservableObject {
         return years.sorted(by: >)
     }
 
-    /// 生成轨迹线段（按时间升序，间隔过长的断开）
-    /// - Parameter gapThreshold: 相邻两点最大时间间隔（秒），超过则断开，默认 12 小时
+    /// 生成轨迹线段：只连接当前聚合级别的聚合点，不连接照片原始坐标。
+    /// 同一聚合点连续出现时只保留一个节点；相邻节点间隔过大则断开。
+    /// - Parameter gapThreshold: 相邻节点最大时间间隔（秒），默认 12 小时
     func trackSegments(gapThreshold: TimeInterval = 12 * 3600) -> [[CLLocationCoordinate2D]] {
+        let currentClusters = clusters
+        guard !currentClusters.isEmpty else { return [] }
+
+        let centerByName: [String: CLLocationCoordinate2D] = Dictionary(
+            uniqueKeysWithValues: currentClusters.map { ($0.name, $0.coordinate) }
+        )
+
         let sorted = filteredSpots.sorted { $0.creationDate < $1.creationDate }
         var segments: [[CLLocationCoordinate2D]] = []
         var current: [CLLocationCoordinate2D] = []
+        var lastKey: String?
         var lastDate: Date?
 
         for spot in sorted {
+            let key = spot.area?.name(for: clusterLevel) ?? spot.displayCity
+            guard let center = centerByName[key] else { continue }
+            // 连续照片落在同一聚合点：不重复连线
+            if key == lastKey { continue }
+
             if let last = lastDate,
                spot.creationDate.timeIntervalSince(last) > gapThreshold {
                 if current.count >= 2 { segments.append(current) }
                 current = []
             }
-            current.append(spot.coordinateGCJ02)
+
+            current.append(center)
+            lastKey = key
             lastDate = spot.creationDate
         }
+
         if current.count >= 2 { segments.append(current) }
         return segments
     }
@@ -77,7 +95,7 @@ final class MapViewModel: ObservableObject {
 
     // MARK: - 操作
 
-    /// 加载足迹（授权 → 扫描 → 反查城市）
+    /// 加载足迹（授权 → 扫描 → 反查四级行政区）
     func loadSpots() async {
         isLoading = true
         progress = 0
@@ -101,9 +119,9 @@ final class MapViewModel: ObservableObject {
         }
 
         progress = 0.8
-        // 反查城市（只上传坐标给系统地理编码服务，不上传照片）
-        let withCities = await geocodingService.resolveCities(for: spots)
-        allSpots = withCities
+        // 反查行政区（只上传坐标给系统地理编码服务，不上传照片）
+        let withAreas = await geocodingService.resolveAreas(for: spots)
+        allSpots = withAreas
         progress = 1.0
     }
 

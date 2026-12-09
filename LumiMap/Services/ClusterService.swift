@@ -2,8 +2,7 @@
 //  ClusterService.swift
 //  LumiMap
 //
-//  城市聚合服务（对应 FR-05 城市聚合）
-//  按城市名把足迹点归并为一个聚合标记。
+//  多级别聚合服务（对应 FR-05）：按国家/省/市/区把足迹点归并成一个可展开的标记。
 //
 
 import Foundation
@@ -15,30 +14,38 @@ final class ClusterService {
     static let shared = ClusterService()
     private init() {}
 
-    /// 按城市把足迹点聚合成城市簇
-    /// - Parameter spots: 筛选后的足迹点
-    /// - Returns: 城市聚合数组，按照片数量降序
-    func cluster(byCity spots: [PhotoSpot]) -> [CityCluster] {
+    /// 按指定行政级别聚合足迹点
+    /// - Parameters:
+    ///   - spots: 筛选后的足迹点
+    ///   - level: 聚合级别（国家/省/市/区）
+    /// - Returns: 聚合数组，按照片数量降序
+    func cluster(spots: [PhotoSpot], level: ClusterLevel) -> [CityCluster] {
         var buckets: [String: [PhotoSpot]] = [:]
 
         for spot in spots {
-            let key = spot.city ?? spot.displayCity
+            let key = spot.area?.name(for: level) ?? spot.displayCity
             buckets[key, default: []].append(spot)
         }
 
         return buckets.compactMap { key, group in
-            guard let first = group.first else { return nil }
-            // 聚合中心 = 该城市所有点的平均坐标
+            guard !group.isEmpty else { return nil }
+            // 聚合中心 = 该行政区所有点的平均坐标
             let lat = group.reduce(0.0) { $0 + $1.coordinateGCJ02.latitude } / Double(group.count)
             let lon = group.reduce(0.0) { $0 + $1.coordinateGCJ02.longitude } / Double(group.count)
             return CityCluster(
-                id: key,
+                id: "\(level.rawValue)-\(key)",
                 name: key,
+                level: level,
                 coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon),
                 spots: group
             )
         }
         .sorted { $0.count > $1.count }
+    }
+
+    /// 兼容旧调用：按城市聚合
+    func cluster(byCity spots: [PhotoSpot]) -> [CityCluster] {
+        cluster(spots: spots, level: .city)
     }
 
     /// 按邻近距离把足迹点聚合（地图缩放级别较低时使用）
@@ -68,6 +75,7 @@ final class ClusterService {
                 clusters.append(CityCluster(
                     id: spot.id,
                     name: spot.displayCity,
+                    level: .city,
                     coordinate: spot.coordinateGCJ02,
                     spots: [spot]
                 ))

@@ -15,13 +15,16 @@ struct PhotoSpot: Identifiable, Hashable {
     let creationDate: Date            // 拍摄时间（EXIF DateTimeOriginal）
     let coordinateWGS84: CLLocationCoordinate2D  // 原始 GPS 坐标
     let coordinateGCJ02: CLLocationCoordinate2D  // 转换为国内地图坐标
-    let city: String?                 // 反查得到的城市名（可选）
+    let area: AdministrativeArea?     // 反查得到的国家/省/市/区（可选）
+
+    /// 兼容旧调用：城市名
+    var city: String? { area?.city }
 
     /// 从 PHAsset 构建足迹点
     /// - Parameters:
     ///   - asset: 相册资产
-    ///   - city: 反查城市名，可后补
-    init?(asset: PHAsset, city: String? = nil) {
+    ///   - area: 反查得到的行政区信息，可后补
+    init?(asset: PHAsset, area: AdministrativeArea? = nil) {
         guard let location = asset.location,
               let date = asset.creationDate else {
             // 无 GPS 或无拍摄时间的照片不进入地图
@@ -31,20 +34,20 @@ struct PhotoSpot: Identifiable, Hashable {
         self.creationDate = date
         self.coordinateWGS84 = location.coordinate
         self.coordinateGCJ02 = CoordinateConverter.wgs84ToGCJ02(location.coordinate)
-        self.city = city
+        self.area = area
     }
 
-    /// 内部便捷初始化器（供地理编码服务回填城市名使用）
+    /// 内部便捷初始化器（供地理编码服务回填行政区信息使用）
     init(assetId: String,
          creationDate: Date,
          coordinateWGS84: CLLocationCoordinate2D,
          coordinateGCJ02: CLLocationCoordinate2D,
-         city: String?) {
+         area: AdministrativeArea?) {
         self.id = assetId
         self.creationDate = creationDate
         self.coordinateWGS84 = coordinateWGS84
         self.coordinateGCJ02 = coordinateGCJ02
-        self.city = city
+        self.area = area
     }
 
     // MARK: - Hashable
@@ -58,7 +61,7 @@ struct PhotoSpot: Identifiable, Hashable {
 
     /// 用于显示的城市名：优先反查结果，否则显示经纬度
     var displayCity: String {
-        if let city = city, !city.isEmpty {
+        if let city = area?.city, !city.isEmpty {
             return city
         }
         return String(format: "%.2f, %.2f",

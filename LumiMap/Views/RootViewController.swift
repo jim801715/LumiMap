@@ -24,6 +24,7 @@ final class RootViewController: UIViewController {
     private var clusterLookup: [String: CityCluster] = [:]
     private var currentClusters: [CityCluster] = []
     private var currentSegments: [[CLLocationCoordinate2D]] = []
+    private var haloOverlayIDs: Set<ObjectIdentifier> = []   // 点亮光圈（区别于轨迹线）
 
     // MARK: - 生命周期
     override func viewDidLoad() {
@@ -90,11 +91,11 @@ final class RootViewController: UIViewController {
 
     // MARK: - 数据绑定
     private func bindViewModel() {
-        // 聚合点 / 轨迹 / 中心：任一变化都重绘地图
+        // 聚合点 / 轨迹 / 中心：照片、时间筛选、聚合级别任一变化都重绘地图
         viewModel.$allSpots
-            .combineLatest(viewModel.$timeFilter)
+            .combineLatest(viewModel.$timeFilter, viewModel.$clusterLevel)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _, _ in
+            .sink { [weak self] _, _, _ in
                 self?.renderMap()
             }
             .store(in: &cancellables)
@@ -122,15 +123,25 @@ final class RootViewController: UIViewController {
         if let overlays = mapView.overlays as? [QOverlay] {
             mapView.removeOverlays(overlays)
         }
+        haloOverlayIDs.removeAll()
 
-        // 轨迹（FR-03）
+        // 点亮光圈（FR-11）：按当前聚合级别，在每个聚合点画一个高亮圆环
+        for cluster in clusters {
+            var ring = Self.circleCoordinates(center: cluster.coordinate,
+                                              radius: cluster.level.haloRadius)
+            let halo = QPolyline(coordinates: &ring, count: UInt(ring.count))
+            haloOverlayIDs.insert(ObjectIdentifier(halo))
+            mapView.add(halo)
+        }
+
+        // 轨迹（FR-03）：只连接聚合点，不按照片原始坐标
         for segment in segments where segment.count >= 2 {
             var coordinates = segment
             let polyline = QPolyline(coordinates: &coordinates, count: UInt(coordinates.count))
             mapView.add(polyline)
         }
 
-        // 城市聚合点（FR-02 / FR-05）
+        // 聚合点（FR-02 / FR-05）
         for cluster in clusters {
             let annotation = QPointAnnotation()
             annotation.coordinate = cluster.coordinate
@@ -143,6 +154,24 @@ final class RootViewController: UIViewController {
         if let center = viewModel.mapCenter {
             mapView.setCenter(center, animated: true)
         }
+    }
+
+    /// 生成圆环坐标（本地计算，不调用任何在线服务）
+    private static func circleCoordinates(center: CLLocationCoordinate2D,
+                                          radius: CLLocationDistance,
+                                          count: Int = 48) -> [CLLocationCoordinate2D] {
+        let latDelta = radius / 111_000.0
+        let lonDelta = radius / (111_000.0 * max(0.01, cos(center.latitude * .pi / 180)))
+        var result: [CLLocationCoordinate2D] = []
+        result.reserveCapacity(count + 1)
+        for i in 0...count {
+            let angle = Double(i) / Double(count) * 2 * .pi
+            result.append(CLLocationCoordinate2D(
+                latitude: center.latitude + latDelta * sin(angle),
+                longitude: center.longitude + lonDelta * cos(angle)
+            ))
+        }
+        return result
     }
 
     // MARK: - 弹窗
@@ -188,8 +217,11 @@ extension RootViewController: QMapViewDelegate {
     func mapView(_ mapView: QMapView, viewFor overlay: QOverlay) -> QOverlayView? {
         guard let polyline = overlay as? QPolyline else { return nil }
         let view = QPolylineView(polyline: polyline)
-        view?.strokeColor = UIColor.systemBlue.withAlphaComponent(0.75)
-        view?.lineWidth = 4
+        let isHalo = haloOverlayIDs.contains(ObjectIdentifier(polyline))
+        view?.strokeColor = isHalo
+            ? UIColor.systemOrange.withAlphaComponent(0.45)
+            : UIColor.systemBlue.withAlphaComponent(0.75)
+        view?.lineWidth = isHalo ? 10 : 4
         return view
     }
 
@@ -225,9 +257,9 @@ private final class OverlayContainerView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard self.point(inside: point, with: event) else { return nil }
 
-        // 顶部控制区：状态栏以下约 245pt（标题栏 + 年份/月份/自定义筛选，含选中年份时的月份行）
+        // 顶部控制区：状态栏以下约 295pt（标题栏 + 聚合级别 + 年份/月份/自定义筛选）
         let safeTop = window?.safeAreaInsets.top ?? 0
-        if point.y <= safeTop + 245 {
+        if point.y <= safeTop + 295 {
             return super.hitTest(point, with: event)
         }
 
