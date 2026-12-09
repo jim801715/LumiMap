@@ -12,12 +12,16 @@ import CoreLocation
 /// 一个行政区的外环边界，每个环是一串 [经度, 纬度]
 struct BoundaryFeature: Decodable {
     let name: String
+    let adcode: Int?
+    let province: String?
+    let city: String?
     let rings: [[[Double]]]
 }
 
 struct BoundaryData: Decodable {
     let provinces: [BoundaryFeature]
     let cities: [BoundaryFeature]
+    let districts: [BoundaryFeature]
 }
 
 @MainActor
@@ -28,7 +32,12 @@ final class BoundaryService {
     private var cached: BoundaryData?
 
     /// 按聚合级别和名称取边界环（坐标已转为 CLLocationCoordinate2D）
-    func rings(for level: ClusterLevel, name: String) -> [[CLLocationCoordinate2D]] {
+    /// - Parameters:
+    ///   - level: 聚合级别
+    ///   - name: 该级别下的行政区名称
+    ///   - cityName: 所属城市名，用于「区」级别同名区县消歧（如朝阳区）
+    func rings(for level: ClusterLevel, name: String,
+               cityName: String? = nil) -> [[CLLocationCoordinate2D]] {
         let data = load()
         let candidates: [BoundaryFeature]
 
@@ -37,9 +46,20 @@ final class BoundaryService {
             candidates = data.provinces
         case .province:
             candidates = data.provinces.filter { Self.matches($0.name, name) }
-        case .city, .district:
-            // 区级别暂以所在城市版图点亮（内置数据精确到市级）
+        case .city:
             candidates = data.cities.filter { Self.matches($0.name, name) }
+        case .district:
+            // 优先按区县边界点亮；同名区县用所在城市消歧。
+            let matched = data.districts.filter { Self.matches($0.name, name) }
+            if let city = cityName, matched.count > 1 {
+                let narrowed = matched.filter { feature in
+                    guard let featureCity = feature.city else { return false }
+                    return Self.matches(featureCity, city) || featureCity.contains(city)
+                }
+                candidates = narrowed.isEmpty ? matched : narrowed
+            } else {
+                candidates = matched
+            }
         }
 
         return candidates.flatMap { feature in
@@ -102,7 +122,7 @@ final class BoundaryService {
         guard let url = Bundle.main.url(forResource: "Boundaries", withExtension: "json"),
               let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode(BoundaryData.self, from: data) else {
-            let empty = BoundaryData(provinces: [], cities: [])
+            let empty = BoundaryData(provinces: [], cities: [], districts: [])
             cached = empty
             return empty
         }

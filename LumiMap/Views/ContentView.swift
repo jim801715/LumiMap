@@ -77,10 +77,6 @@ struct ContentView: View {
 
     private var titleBar: some View {
         HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("拾光地图")
-                    .font(.title2.bold())
-            }
             Spacer()
             Button {
                 showOfflineMap = true

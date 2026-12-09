@@ -125,11 +125,20 @@ final class RootViewController: UIViewController {
         }
         // 点亮行政区版图（FR-11）：按当前聚合级别填充对应行政区的真实边界
         for cluster in clusters {
-            // 区级别内置数据精确到市级，用照片所属城市点亮
-            let areaName = cluster.level == .district
-                ? (cluster.spots.first?.area?.city ?? cluster.name)
-                : cluster.name
-            for ring in BoundaryService.shared.rings(for: cluster.level, name: areaName) {
+            let area = cluster.spots.first?.area
+            var rings = BoundaryService.shared.rings(for: cluster.level,
+                                                     name: cluster.name,
+                                                     cityName: area?.city)
+            // 区级边界缺失时逐级降级：所在市 → 所在省，保证总有版图可点亮
+            if cluster.level == .district && rings.isEmpty {
+                if let city = area?.city {
+                    rings = BoundaryService.shared.rings(for: .city, name: city)
+                }
+                if rings.isEmpty, let province = area?.province {
+                    rings = BoundaryService.shared.rings(for: .province, name: province)
+                }
+            }
+            for ring in rings {
                 var coordinates = ring
                 guard let polygon = QPolygon(coordinates: &coordinates,
                                              count: UInt(coordinates.count)) else { continue }
