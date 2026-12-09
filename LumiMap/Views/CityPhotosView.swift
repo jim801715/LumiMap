@@ -2,7 +2,7 @@
 //  CityPhotosView.swift
 //  LumiMap
 //
-//  城市聚合点开后的照片墙（对应 FR-05 点开看照片、FR-06 照片详情）
+//  城市聚合点开后的照片墙（对应 FR-02 点开看照片、FR-06 照片详情）
 //
 
 import SwiftUI

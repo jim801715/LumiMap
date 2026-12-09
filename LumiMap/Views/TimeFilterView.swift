@@ -2,7 +2,7 @@
 //  TimeFilterView.swift
 //  LumiMap
 //
-//  时间筛选栏（FR-04）：按年 / 按月 / 自定义时间段
+//  时间筛选栏（FR-05）：按年 / 按月 / 自定义时间段
 //
 
 import SwiftUI

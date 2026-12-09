@@ -2,7 +2,7 @@
 //  GeocodingService.swift
 //  LumiMap
 //
-//  逆地理编码：把照片 GPS 坐标转成国家/省/市/区四级行政区（对应 FR-05）。
+//  逆地理编码：把照片 GPS 坐标转成国家/省/市/区四级行政区（对应 FR-02）。
 //  使用系统 CLGeocoder，只上传坐标、不上传照片内容。
 //  注意：CLGeocoder 有频率限制，需串行 + 缓存。
 //

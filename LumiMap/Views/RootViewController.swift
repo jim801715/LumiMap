@@ -129,19 +129,19 @@ final class RootViewController: UIViewController {
         for cluster in clusters {
             var ring = Self.circleCoordinates(center: cluster.coordinate,
                                               radius: cluster.level.haloRadius)
-            let halo = QPolyline(coordinates: &ring, count: UInt(ring.count))
+            guard let halo = QPolyline(coordinates: &ring, count: UInt(ring.count)) else { continue }
             haloOverlayIDs.insert(ObjectIdentifier(halo))
             mapView.add(halo)
         }
 
-        // 轨迹（FR-03）：只连接聚合点，不按照片原始坐标
+        // 轨迹（FR-04）：只连接聚合点，不按照片原始坐标
         for segment in segments where segment.count >= 2 {
             var coordinates = segment
             let polyline = QPolyline(coordinates: &coordinates, count: UInt(coordinates.count))
             mapView.add(polyline)
         }
 
-        // 聚合点（FR-02 / FR-05）
+        // 聚合点（FR-02 / FR-03）
         for cluster in clusters {
             let annotation = QPointAnnotation()
             annotation.coordinate = cluster.coordinate

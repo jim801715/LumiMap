@@ -8,7 +8,7 @@
 import Foundation
 import CoreLocation
 
-/// 聚合标记（对应 FR-05 多级别聚合与照片展开）
+/// 聚合标记（对应 FR-02 多级别聚合与照片展开）
 struct CityCluster: Identifiable, Hashable {
     let id: String                    // 稳定标识：级别 + 行政区名
     let name: String                  // 行政区名（国家/省/市/区）

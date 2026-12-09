@@ -2,7 +2,7 @@
 //  AdministrativeArea.swift
 //  LumiMap
 //
-//  照片 GPS 逆地理编码得到的四级行政区信息（对应 FR-05）。
+//  照片 GPS 逆地理编码得到的四级行政区信息（对应 FR-02）。
 //  由系统 CLGeocoder 返回，仅在本机使用。
 //
 

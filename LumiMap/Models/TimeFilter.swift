@@ -2,7 +2,7 @@
 //  TimeFilter.swift
 //  LumiMap
 //
-//  时间筛选模型（对应 FR-04 按年/月/时间段筛选）
+//  时间筛选模型（对应 FR-05 按年/月/时间段筛选）
 //
 
 import Foundation

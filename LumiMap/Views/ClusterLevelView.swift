@@ -2,7 +2,7 @@
 //  ClusterLevelView.swift
 //  LumiMap
 //
-//  聚合级别切换栏（FR-05）：国家 / 省 / 市 / 区，默认「市」。
+//  聚合级别切换栏（FR-02）：国家 / 省 / 市 / 区，默认「市」。
 //
 
 import SwiftUI
