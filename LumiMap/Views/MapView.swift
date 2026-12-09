@@ -59,10 +59,8 @@ struct MapView: UIViewControllerRepresentable {
             view?.canShowCallout = true
 
             let pinTitle = point.title() ?? ""
-            let cluster = clusterLookup[pinTitle]
-            let count = cluster?.count ?? 0
-            let name = cluster?.name ?? pinTitle
-            view?.image = ClusterPinRenderer.image(text: "\(count)", name: name)
+            let count = clusterLookup[pinTitle]?.count ?? 0
+            view?.image = ClusterPinRenderer.image(text: "\(count)")
 
             return view
         }
