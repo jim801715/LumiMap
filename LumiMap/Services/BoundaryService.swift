@@ -138,9 +138,6 @@ final class BoundaryService {
             cached = empty
             return empty
         }
-
-        cached = decoded
-        return decoded
     }
 
     private static func matches(_ candidate: String, _ name: String) -> Bool {
