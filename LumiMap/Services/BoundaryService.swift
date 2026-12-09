@@ -12,7 +12,9 @@ import CoreLocation
 /// 一个行政区的外环边界，每个环是一串 [经度, 纬度]
 struct BoundaryFeature: Decodable {
     let name: String
-    let adcode: Int?
+    // adcode 用 String：钓鱼岛等特殊条目为 "100000_JD"，
+    // 若声明成 Int?，整个 JSON 会因单个字段类型不符而解码失败、版图全部不亮。
+    let adcode: String?
     let province: String?
     let city: String?
     let rings: [[[Double]]]
@@ -120,8 +122,18 @@ final class BoundaryService {
         if let cached { return cached }
 
         guard let url = Bundle.main.url(forResource: "Boundaries", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode(BoundaryData.self, from: data) else {
+              let data = try? Data(contentsOf: url) else {
+            let empty = BoundaryData(provinces: [], cities: [], districts: [])
+            cached = empty
+            return empty
+        }
+        do {
+            let decoded = try JSONDecoder().decode(BoundaryData.self, from: data)
+            cached = decoded
+            return decoded
+        } catch {
+            // 解码失败时打印具体原因，避免版图静默不亮无从排查
+            print("[BoundaryService] 边界数据解码失败: \(error)")
             let empty = BoundaryData(provinces: [], cities: [], districts: [])
             cached = empty
             return empty
