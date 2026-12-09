@@ -54,7 +54,7 @@ final class RootViewController: UIViewController {
         mapView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         mapView.delegate = self
         mapView.zoomLevel = 10
-        // 固定地图：只允许双指捏合缩放，禁止平移/旋转/倾斜，避免误触导致地图歪斜。
+        // 地图方向固定：禁止旋转/倾斜，但保留单指拖动平移与双指缩放，方便查看不同区域。
         // 注意：SDK 的 BOOL 属性用自定义 getter（isRotateEnabled 等），
         // 必须检测 setter（setRotateEnabled:）而不是 getter，否则 responds 返回 NO 会静默跳过。
         Self.applyFixedGestures(on: mapView)
@@ -65,14 +65,15 @@ final class RootViewController: UIViewController {
         view.addSubview(mapView)
     }
 
-    /// 固定地图手势：只留缩放。KVC 设置避免 Swift 桥接属性名差异导致编译失败。
+    /// 锁定地图方向：禁止旋转/倾斜，保留平移与缩放。
+    /// KVC 设置避免 Swift 桥接属性名差异导致编译失败。
     /// 关键：SDK 的 BOOL 属性 getter 是 isRotateEnabled 等，必须用 setter 名检测，
-    /// 否则 responds(to:) 检查 getter 会失败、静默跳过导致地图仍可旋转。
+    /// 否则 responds(to:) 检查 getter 会失败、静默跳过导致设置不生效。
     private static func applyFixedGestures(on map: QMapView) {
-        setGesture("scrollEnabled", enabled: false, on: map)
-        setGesture("rotateEnabled", enabled: false, on: map)
-        setGesture("overlookingEnabled", enabled: false, on: map)
-        setGesture("zoomEnabled", enabled: true, on: map)
+        setGesture("scrollEnabled", enabled: true, on: map)     // 单指拖动平移
+        setGesture("rotateEnabled", enabled: false, on: map)    // 禁止双指旋转
+        setGesture("overlookingEnabled", enabled: false, on: map) // 禁止倾斜（2.5D）
+        setGesture("zoomEnabled", enabled: true, on: map)       // 双指捏合缩放
         // 已发生过的旋转/倾斜归零，回到正北俯视
         if map.responds(to: NSSelectorFromString("setRotation:")) {
             map.setValue(0, forKey: "rotation")
@@ -325,7 +326,7 @@ extension RootViewController: QMapViewDelegate {
         Task { @MainActor in viewModel.mapDiagnostic = "鉴权失败: \(error.localizedDescription)" }
     }
     func mapViewInitComplete(_ mapView: QMapView) {
-        // SDK 初始化可能覆盖手势属性，初始化完成后再锁一次，确保地图固定正北、只能缩放
+        // SDK 初始化可能覆盖手势属性，初始化完成后再锁一次，确保地图固定正北、禁止旋转倾斜
         Self.applyFixedGestures(on: mapView)
         Task { @MainActor in viewModel.mapDiagnostic = "初始化完成，等待渲染" }
     }
