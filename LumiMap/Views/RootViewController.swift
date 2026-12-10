@@ -230,14 +230,17 @@ final class RootViewController: UIViewController {
             var rings = BoundaryService.shared.rings(for: cluster.level,
                                                      name: cluster.name,
                                                      cityName: area?.city)
-            // 区级边界缺失时逐级降级：所在市 → 所在省，保证总有版图可点亮
-            if cluster.level == .district && rings.isEmpty {
-                if let city = area?.city {
-                    rings = BoundaryService.shared.rings(for: .city, name: city)
-                }
-                if rings.isEmpty, let province = area?.province {
-                    rings = BoundaryService.shared.rings(for: .province, name: province)
-                }
+            // 边界缺失时逐级降级，保证直辖市/特别行政区也能点亮：
+            // 本级 → 省级(按汇聚点名，可命中香港/北京等无市级数据的行政区)
+            //      → 市级(按所在城市) → 省级(按所在省)
+            if rings.isEmpty {
+                rings = BoundaryService.shared.rings(for: .province, name: cluster.name)
+            }
+            if rings.isEmpty, let city = area?.city {
+                rings = BoundaryService.shared.rings(for: .city, name: city)
+            }
+            if rings.isEmpty, let province = area?.province {
+                rings = BoundaryService.shared.rings(for: .province, name: province)
             }
             for ring in rings {
                 var coordinates = ring
@@ -363,7 +366,7 @@ extension RootViewController: QMapViewDelegate {
         view?.annotation = annotation
         // 保留 callout 以确保didSelect 点击链路稳定；标签自身已显示名字与照片数
         view?.canShowCallout = true
-        view?.centerOffset = CGPoint(x: 0, y: ClusterLabelRenderer.centerOffsetY)
+        view?.centerOffset = .zero
 
         let pinTitle = point.title() ?? ""
         let cluster = clusterLookup[pinTitle]
@@ -470,50 +473,30 @@ private enum FlowDotRenderer {
 /// 用 Core Graphics 生成「行政区名字 + 照片数」单个胶囊标签（去掉小旗）。
 /// 名字在前、照片数在后，点击整个标签即可展开照片墙。
 private enum ClusterLabelRenderer {
-    private static let pillH: CGFloat = 26
-    private static let tailH: CGFloat = 9
+    private static let pillH: CGFloat = 22
 
     static func image(name: String, count: Int) -> UIImage {
-        let nameFont = UIFont.systemFont(ofSize: 13, weight: .semibold)
-        let countFont = UIFont.systemFont(ofSize: 13, weight: .bold)
+        let nameFont = UIFont.systemFont(ofSize: 11, weight: .semibold)
+        let countFont = UIFont.systemFont(ofSize: 11, weight: .bold)
         let nameNSString = NSString(string: name)
         let countNSString = NSString(string: "\(count)张")
         let nameSize = nameNSString.size(withAttributes: [.font: nameFont])
         let countSize = countNSString.size(withAttributes: [.font: countFont])
-        let padX: CGFloat = 11
-        let gap: CGFloat = 6
+        let padX: CGFloat = 9
+        let gap: CGFloat = 5
         let canvasW = nameSize.width + gap + countSize.width + padX * 2
-        let canvasH = pillH + tailH
-        let size = CGSize(width: canvasW, height: canvasH)
+        let size = CGSize(width: canvasW, height: pillH)
 
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { _ in
-            // 轻微阴影提升在底图上的可读性
-            UIColor.black.withAlphaComponent(0.22).setFill()
-            UIBezierPath(roundedRect: CGRect(x: 1, y: 2, width: canvasW - 2, height: pillH),
-                         cornerRadius: pillH / 2).fill()
-
-            // 胶囊标签：白底 + 橙色描边
+            // 胶囊标签：半透明白底 + 橙色描边，地图底图可透出
             let pillRect = CGRect(x: 0, y: 0, width: canvasW, height: pillH)
-            UIColor.white.withAlphaComponent(0.96).setFill()
+            UIColor.white.withAlphaComponent(0.55).setFill()
             UIBezierPath(roundedRect: pillRect, cornerRadius: pillH / 2).fill()
-            UIColor.systemOrange.withAlphaComponent(0.92).setStroke()
+            UIColor.systemOrange.withAlphaComponent(0.85).setStroke()
             let border = UIBezierPath(roundedRect: pillRect, cornerRadius: pillH / 2)
-            border.lineWidth = 1.2
+            border.lineWidth = 1
             border.stroke()
-
-            // 底部小尖角，指向地图上的汇聚点坐标
-            UIColor.white.withAlphaComponent(0.96).setFill()
-            let tail = UIBezierPath()
-            let cx = canvasW / 2
-            tail.move(to: CGPoint(x: cx - 6, y: pillH - 2))
-            tail.addLine(to: CGPoint(x: cx + 6, y: pillH - 2))
-            tail.addLine(to: CGPoint(x: cx, y: canvasH))
-            tail.close()
-            tail.fill()
-            UIColor.systemOrange.withAlphaComponent(0.92).setStroke()
-            tail.lineWidth = 1.2
-            tail.stroke()
 
             // 名字（深色）在前
             let nameAttrs: [NSAttributedString.Key: Any] = [
@@ -530,7 +513,4 @@ private enum ClusterLabelRenderer {
                                withAttributes: countAttrs)
         }
     }
-
-    /// 让标签底部尖角落在地图坐标上：图片中心默认即坐标，需上移半个标签高度
-    static var centerOffsetY: CGFloat { -(pillH + tailH) / 2 }
 }
