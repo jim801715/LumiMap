@@ -26,6 +26,7 @@ final class RootViewController: UIViewController {
     private var currentSegments: [[CLLocationCoordinate2D]] = []
     private var flowDots: [FlowDotAnnotation] = []                // 沿连线流动的发光点
     private var flowDisplayLink: CADisplayLink?                   // 驱动光点逐帧移动
+    private var hasFittedInitialRegion = false                    // 进入 App 是否已自动适配过视野
 
     // MARK: - 生命周期
     override func viewDidLoad() {
@@ -46,7 +47,7 @@ final class RootViewController: UIViewController {
         flowDisplayLink?.invalidate()
     }
 
-    /// 用 CADisplayLink 每帧推进各连线上的光点：从 A 线性插值到 B，到终点后回到起点循环。
+    /// 用 CADisplayLink 每帧推进各连线上的光点：沿弧线路径插值，到终点后回到起点循环。
     /// 直接改 QPointAnnotation.coordinate 地图会实时刷新标注位置（腾讯 SDK 支持）。
     private func startFlowAnimation() {
         let link = CADisplayLink(target: self, selector: #selector(advanceFlowDots(_:)))
@@ -59,14 +60,53 @@ final class RootViewController: UIViewController {
         guard !flowDots.isEmpty else { return }
         let dt = link.duration * TimeInterval(link.frameInterval)
         for dot in flowDots {
+            let path = dot.path
+            guard path.count >= 2 else { continue }
             dot.progress += dt / dot.secondsPerLap
             if dot.progress >= 1 { dot.progress = fmod(dot.progress, 1) }
-            let t = dot.progress
+            // 在弧线采样点上按进度插值，保证光点走在曲线上而不是穿过弦的直线
+            let scaled = dot.progress * Double(path.count - 1)
+            let idx = Int(scaled)
+            let frac = scaled - Double(idx)
+            let a = path[idx]
+            let b = path[min(idx + 1, path.count - 1)]
             dot.coordinate = CLLocationCoordinate2D(
-                latitude: dot.from.latitude + (dot.to.latitude - dot.from.latitude) * t,
-                longitude: dot.from.longitude + (dot.to.longitude - dot.from.longitude) * t
+                latitude: a.latitude + (b.latitude - a.latitude) * frac,
+                longitude: a.longitude + (b.longitude - a.longitude) * frac
             )
         }
+    }
+
+    /// 生成两点间的弧形轨迹采样点（二次贝塞尔）：控制点垂直于弦并向外拱起，
+    /// 形成「从一点跳到另一点」的立体跃迁感。拱起方向固定偏向北侧，观感一致。
+    private static func arcPoints(from a: CLLocationCoordinate2D,
+                                  to b: CLLocationCoordinate2D,
+                                  samples: Int = 24) -> [CLLocationCoordinate2D] {
+        let dx = b.longitude - a.longitude
+        let dy = b.latitude - a.latitude
+        let chord = sqrt(dx * dx + dy * dy)
+        guard chord > 1e-8 else { return [a, b] }
+        // 弧顶高度约为弦长的 22%，太高会像跨省大回环，太低看不出弧度
+        let bend = chord * 0.22
+        // 垂直向量并统一朝上（北）拱，避免相邻段上下乱跳
+        var px = -dy / chord
+        var py = dx / chord
+        if py < 0 { px = -px; py = -py }
+        let control = CLLocationCoordinate2D(
+            latitude: (a.latitude + b.latitude) / 2 + py * bend,
+            longitude: (a.longitude + b.longitude) / 2 + px * bend
+        )
+        var points: [CLLocationCoordinate2D] = []
+        points.reserveCapacity(samples + 1)
+        for i in 0...samples {
+            let t = Double(i) / Double(samples)
+            let u = 1 - t
+            points.append(CLLocationCoordinate2D(
+                latitude: u * u * a.latitude + 2 * u * t * control.latitude + t * t * b.latitude,
+                longitude: u * u * a.longitude + 2 * u * t * control.longitude + t * t * b.longitude
+            ))
+        }
+        return points
     }
 
     override func viewDidLayoutSubviews() {
@@ -208,20 +248,20 @@ final class RootViewController: UIViewController {
         }
 
         // 轨迹（FR-04）：所有汇聚点按时间升序连成一条动线，只连汇聚点不按照片原始坐标。
-        // 每条连线只画一条细橙色直线（不要两侧的光晕宽线）；
-        // 每条连线上再放一个发光点，沿 A→B 循环流动，形成「点从 A 走向 B」的动态效果。
+        // 相邻两点之间画一条向上拱起的贝塞尔弧线（立体跳跃感），不画直线、不加光晕宽边；
+        // 每段弧线上放一个发光点，沿弧线从 A 循环流动到 B，形成「点跳向下一站」的效果。
         for segment in segments where segment.count >= 2 {
-            var coordinates = segment
-            guard let polyline = QPolyline(coordinates: &coordinates,
-                                           count: UInt(coordinates.count)) else { continue }
-            mapView.add(polyline)
-            // 流水光点：每条相邻连线一个，从 A 流向 B，循环播放
             for i in 0..<(segment.count - 1) {
-                let dot = FlowDotAnnotation()
-                dot.from = segment[i]
-                dot.to = segment[i + 1]
-                // 距离越长，一圈用时越久，保证不同长度连线上的光点速度观感一致
                 let from = segment[i], to = segment[i + 1]
+                let arc = Self.arcPoints(from: from, to: to)
+                var coordinates = arc
+                guard let polyline = QPolyline(coordinates: &coordinates,
+                                               count: UInt(coordinates.count)) else { continue }
+                mapView.add(polyline)
+
+                let dot = FlowDotAnnotation()
+                dot.path = arc
+                // 距离越长，一圈用时越久，保证不同长度弧线上的光点速度观感一致
                 let distance = CLLocation(latitude: from.latitude, longitude: from.longitude)
                     .distance(from: CLLocation(latitude: to.latitude, longitude: to.longitude))
                 dot.secondsPerLap = max(2.0, min(8.0, distance / 30_000)) // 30 m/s 观感
@@ -241,10 +281,41 @@ final class RootViewController: UIViewController {
             mapView.addAnnotation(annotation)
         }
 
-        // 视野中心
-        if let center = viewModel.mapCenter {
-            mapView.setCenter(center, animated: true)
+        // 进入 App 首次绘制全部汇聚点后，自动调整地图视野让所有点都落在屏幕内。
+        // 只在首次有数据时执行一次，之后用户手动缩放/平移不再被打断。
+        if !hasFittedInitialRegion, !clusters.isEmpty {
+            hasFittedInitialRegion = true
+            fitAllClustersInView(clusters)
         }
+    }
+
+    /// 计算覆盖全部汇聚点的最小视野并适配到屏幕，顶部控件区与底部统计栏额外留白，
+    /// 避免点被浮层挡住。使用官方 setRegion:edgePadding:animated: 一次性适配外接矩形。
+    private func fitAllClustersInView(_ clusters: [CityCluster]) {
+        let coords = clusters.map { $0.coordinate }
+        guard !coords.isEmpty else { return }
+
+        let lats = coords.map { $0.latitude }
+        let lons = coords.map { $0.longitude }
+        guard let minLat = lats.min(), let maxLat = lats.max(),
+              let minLon = lons.min(), let maxLon = lons.max() else { return }
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2,
+                                             longitude: (minLon + maxLon) / 2)
+
+        // 顶部筛选卡 + 底部统计栏约占 300pt / 100pt，留出边距让标记不被遮挡
+        let topPad = 320.0
+        let bottomPad = 130.0
+        let sidePad = 48.0
+        let edge = UIEdgeInsets(top: topPad, left: sidePad, bottom: bottomPad, right: sidePad)
+
+        // 用官方 region 接口一次性把外接矩形适配到可视区（含边距）。
+        // 官方文档：QBoundingCoordinateRegionWithCoordinates + setRegion:edgePadding:animated:
+        // 至少 0.08°（约 9km），避免只有一个汇聚点时贴得过近；再放大 1.25 倍留边距
+        let latSpan = max((maxLat - minLat) * 1.25, 0.08)
+        let lonSpan = max((maxLon - minLon) * 1.25, 0.08)
+        let span = QCoordinateSpan(latitudeDelta: latSpan, longitudeDelta: lonSpan)
+        let region = QCoordinateRegion(center: center, span: span)
+        mapView.setRegion(region, edgePadding: edge, animated: true)
     }
 
     // MARK: - 弹窗
@@ -271,7 +342,7 @@ extension RootViewController: QMapViewDelegate {
 
     /// 自定义聚合标记样式：小旗上直接写数字，下方显示行政区名字
     func mapView(_ mapView: QMapView, viewFor annotation: QAnnotation) -> QAnnotationView? {
-        // 动线光点：沿直线循环流动的发光点，不参与点击展开照片
+        // 动线光点：沿弧线循环流动的发光点，不参与点击展开照片
         if annotation is FlowDotAnnotation {
             let identifier = "TrackFlowDot"
             var dotView = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
@@ -366,15 +437,14 @@ private final class OverlayContainerView: UIView {
     }
 }
 
-/// 动线光点标注：记录该光点所在的连线（from→to）与动画进度，点击时不展开照片
+/// 动线光点标注：记录该光点所在弧线的采样点路径与动画进度，点击时不展开照片
 private final class FlowDotAnnotation: QPointAnnotation {
-    var from = CLLocationCoordinate2D()
-    var to = CLLocationCoordinate2D()
-    var progress: Double = 0        // 0→1，循环
+    var path: [CLLocationCoordinate2D] = []   // 所在弧线的采样点，光点沿此路径插值流动
+    var progress: Double = 0                  // 0→1，循环
     var secondsPerLap: TimeInterval = 3
 }
 
-/// 用 Core Graphics 生成带光晕的暖橙光点（在直线上流动）
+/// 用 Core Graphics 生成带光晕的暖橙光点（在弧线上流动）
 private enum FlowDotRenderer {
     static let image: UIImage = {
         let size = CGSize(width: 20, height: 20)

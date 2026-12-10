@@ -86,7 +86,8 @@ struct OverlayRootView: View {
             statItem(value: viewModel.trackLinkCount, label: "段轨迹")
         }
         .padding()
-        .background(.ultraThinMaterial, in: Capsule())
+        // 统计栏背景半透明：地图内容可从下方透出
+        .background(.ultraThinMaterial.opacity(0.6), in: Capsule())
         .padding()
     }
 
