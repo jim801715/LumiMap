@@ -340,7 +340,7 @@ final class RootViewController: UIViewController {
 // MARK: - QMapViewDelegate
 extension RootViewController: QMapViewDelegate {
 
-    /// 自定义聚合标记样式：小旗上直接写数字，下方显示行政区名字
+    /// 自定义聚合标记样式：一个胶囊标签同时显示「行政区名字 + 照片数」，点击展开照片
     func mapView(_ mapView: QMapView, viewFor annotation: QAnnotation) -> QAnnotationView? {
         // 动线光点：沿弧线循环流动的发光点，不参与点击展开照片
         if annotation is FlowDotAnnotation {
@@ -361,14 +361,17 @@ extension RootViewController: QMapViewDelegate {
             view = QAnnotationView(annotation: annotation, reuseIdentifier: identifier)
         }
         view?.annotation = annotation
+        // 保留 callout 以确保didSelect 点击链路稳定；标签自身已显示名字与照片数
         view?.canShowCallout = true
+        view?.centerOffset = CGPoint(x: 0, y: ClusterLabelRenderer.centerOffsetY)
 
         let pinTitle = point.title() ?? ""
         let cluster = clusterLookup[pinTitle]
         let count = cluster?.count ?? 0
         // 名字取当前聚合级别对应的行政区名；与点亮版图一致，区级用所在城市
         let name = cluster?.name ?? pinTitle
-        view?.image = ClusterPinRenderer.image(text: "\(count)", name: name)
+        // 去掉小旗：区域名在前、照片数在后，放在同一个胶囊标签里
+        view?.image = ClusterLabelRenderer.image(name: name, count: count)
         return view
     }
 
@@ -464,80 +467,70 @@ private enum FlowDotRenderer {
     }()
 }
 
-/// 用 Core Graphics 生成「数字直接写在旗面 + 行政区名字」聚合标记
-private enum ClusterPinRenderer {
-    static func image(text: String, name: String) -> UIImage {
-        let nameFont = UIFont.systemFont(ofSize: 12, weight: .semibold)
+/// 用 Core Graphics 生成「行政区名字 + 照片数」单个胶囊标签（去掉小旗）。
+/// 名字在前、照片数在后，点击整个标签即可展开照片墙。
+private enum ClusterLabelRenderer {
+    private static let pillH: CGFloat = 26
+    private static let tailH: CGFloat = 9
+
+    static func image(name: String, count: Int) -> UIImage {
+        let nameFont = UIFont.systemFont(ofSize: 13, weight: .semibold)
+        let countFont = UIFont.systemFont(ofSize: 13, weight: .bold)
         let nameNSString = NSString(string: name)
+        let countNSString = NSString(string: "\(count)张")
         let nameSize = nameNSString.size(withAttributes: [.font: nameFont])
-        let labelW = max(nameSize.width + 16, 44)
-        let flagW: CGFloat = 46
-        let canvasW = max(labelW, flagW + 16) + 8
-        let canvasH: CGFloat = 60
+        let countSize = countNSString.size(withAttributes: [.font: countFont])
+        let padX: CGFloat = 11
+        let gap: CGFloat = 6
+        let canvasW = nameSize.width + gap + countSize.width + padX * 2
+        let canvasH = pillH + tailH
         let size = CGSize(width: canvasW, height: canvasH)
-        let cx = canvasW / 2  // 锚点：旗杆底部大约落在地图坐标上
 
         let renderer = UIGraphicsImageRenderer(size: size)
         return renderer.image { _ in
             // 轻微阴影提升在底图上的可读性
-            UIColor.black.withAlphaComponent(0.25).setFill()
-            UIBezierPath(ovalIn: CGRect(x: cx - 14, y: canvasH - 12, width: 28, height: 5)).fill()
+            UIColor.black.withAlphaComponent(0.22).setFill()
+            UIBezierPath(roundedRect: CGRect(x: 1, y: 2, width: canvasW - 2, height: pillH),
+                         cornerRadius: pillH / 2).fill()
 
-            // 旗杆（白底描边 + 深色内杆）
-            let pole = UIBezierPath()
-            pole.move(to: CGPoint(x: cx, y: 6))
-            pole.addLine(to: CGPoint(x: cx, y: 34))
-            pole.lineWidth = 5
-            pole.lineCapStyle = .round
-            UIColor.white.withAlphaComponent(0.9).setStroke()
-            pole.stroke()
-            pole.lineWidth = 2.5
-            UIColor.darkGray.setStroke()
-            pole.stroke()
-
-            // 橙色旗面（数字直接写在旗面上，无圆圈）
-            UIColor.systemOrange.setFill()
-            let flag = UIBezierPath()
-            flag.move(to: CGPoint(x: cx, y: 6))
-            flag.addLine(to: CGPoint(x: cx + flagW, y: 16))
-            flag.addLine(to: CGPoint(x: cx, y: 28))
-            flag.close()
-            flag.fill()
-            UIColor.white.withAlphaComponent(0.85).setStroke()
-            flag.lineWidth = 1
-            flag.stroke()
-
-            // 数字
-            let numAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 13, weight: .bold),
-                .foregroundColor: UIColor.white
-            ]
-            let num = NSString(string: text)
-            let numSize = num.size(withAttributes: numAttrs)
-            num.draw(in: CGRect(x: cx + (flagW - numSize.width) / 2 - 2,
-                                y: 16 - numSize.height / 2,
-                                width: numSize.width,
-                                height: numSize.height),
-                     withAttributes: numAttrs)
-
-            // 行政区名字胶囊（按当前聚合级别显示：国家/省/市/区）
-            let labelRect = CGRect(x: cx - labelW / 2, y: 34, width: labelW, height: 19)
-            UIColor.white.withAlphaComponent(0.94).setFill()
-            UIBezierPath(roundedRect: labelRect, cornerRadius: 9.5).fill()
-            UIColor.systemOrange.withAlphaComponent(0.9).setStroke()
-            let border = UIBezierPath(roundedRect: labelRect, cornerRadius: 9.5)
-            border.lineWidth = 1
+            // 胶囊标签：白底 + 橙色描边
+            let pillRect = CGRect(x: 0, y: 0, width: canvasW, height: pillH)
+            UIColor.white.withAlphaComponent(0.96).setFill()
+            UIBezierPath(roundedRect: pillRect, cornerRadius: pillH / 2).fill()
+            UIColor.systemOrange.withAlphaComponent(0.92).setStroke()
+            let border = UIBezierPath(roundedRect: pillRect, cornerRadius: pillH / 2)
+            border.lineWidth = 1.2
             border.stroke()
 
+            // 底部小尖角，指向地图上的汇聚点坐标
+            UIColor.white.withAlphaComponent(0.96).setFill()
+            let tail = UIBezierPath()
+            let cx = canvasW / 2
+            tail.move(to: CGPoint(x: cx - 6, y: pillH - 2))
+            tail.addLine(to: CGPoint(x: cx + 6, y: pillH - 2))
+            tail.addLine(to: CGPoint(x: cx, y: canvasH))
+            tail.close()
+            tail.fill()
+            UIColor.systemOrange.withAlphaComponent(0.92).setStroke()
+            tail.lineWidth = 1.2
+            tail.stroke()
+
+            // 名字（深色）在前
             let nameAttrs: [NSAttributedString.Key: Any] = [
-                .font: nameFont,
-                .foregroundColor: UIColor.darkText
+                .font: nameFont, .foregroundColor: UIColor.darkText
             ]
-            nameNSString.draw(in: CGRect(x: labelRect.minX + 8,
-                                         y: labelRect.minY + (labelRect.height - nameSize.height) / 2,
-                                         width: nameSize.width,
-                                         height: nameSize.height),
+            nameNSString.draw(at: CGPoint(x: padX, y: (pillH - nameSize.height) / 2),
                               withAttributes: nameAttrs)
+            // 照片数（品牌橙）在后
+            let countAttrs: [NSAttributedString.Key: Any] = [
+                .font: countFont, .foregroundColor: UIColor.systemOrange
+            ]
+            countNSString.draw(at: CGPoint(x: padX + nameSize.width + gap,
+                                           y: (pillH - countSize.height) / 2),
+                               withAttributes: countAttrs)
         }
     }
+
+    /// 让标签底部尖角落在地图坐标上：图片中心默认即坐标，需上移半个标签高度
+    static var centerOffsetY: CGFloat { -(pillH + tailH) / 2 }
 }
