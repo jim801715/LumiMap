@@ -27,7 +27,8 @@ struct OverlayRootView: View {
                     titleBar
                     ClusterLevelView(level: $viewModel.clusterLevel)
                     TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears,
-                                   showTrack: $viewModel.showTrack)
+                                   showTrack: $viewModel.showTrack,
+                                   showRegionNames: $viewModel.showRegionNames)
                 }
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 .padding(.horizontal, 12)

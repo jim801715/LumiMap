@@ -22,8 +22,11 @@ final class RootViewController: UIViewController {
     private var overlayHosting: UIHostingController<OverlayRootView>?
     private var cancellables = Set<AnyCancellable>()
     private var clusterLookup: [String: CityCluster] = [:]
+    private var annotationClusterMap: [ObjectIdentifier: CityCluster] = [:] // 标注对象→汇聚点，避免 title 查表串省
+    private var currentAnnotations: [QPointAnnotation] = [] // 强持有标注，保证对象地址稳定、映射不失效
     private var currentPolygons: [QPolygon] = []  // 强持有点亮版图，避免对象释放后地址复用导致点击串区
     private var currentClusters: [CityCluster] = []
+    private var currentRegions: [(cluster: CityCluster, rings: [[CLLocationCoordinate2D]])] = [] // 版图→汇聚点，供点击坐标反查
     private var currentSegments: [[CLLocationCoordinate2D]] = []
     private var flowDots: [FlowDotAnnotation] = []                // 沿连线流动的发光点
     private var flowDisplayLink: CADisplayLink?                   // 驱动光点逐帧移动
@@ -132,6 +135,55 @@ final class RootViewController: UIViewController {
         // 导致在线底图不加载（底图空白）。诊断版确保在线底图优先，验证通过后再评估离线功能。
         mapView.isOfflineMapEnable = false
         view.addSubview(mapView)
+
+        // 用点击坐标反查点亮的版图，彻底避免 SDK 回传 overlay/annotation 对象身份错乱导致串区。
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleMapTap(_:)))
+        tap.delegate = self
+        mapView.addGestureRecognizer(tap)
+    }
+
+    /// 点击地图：优先由标注 didSelect 处理；这里只处理落在点亮版图内、但未命中标注的点击。
+    @objc private func handleMapTap(_ gesture: UITapGestureRecognizer) {
+        guard gesture.state == .ended else { return }
+        let point = gesture.location(in: mapView)
+        // 点在某个聚合标签附近时交给标注 didSelect 处理，避免坐标反查到重叠版图弹错区域
+        for annotation in currentAnnotations {
+            let annotationPoint = mapView.convert(annotation.coordinate, toPointTo: mapView)
+            if hypot(annotationPoint.x - point.x, annotationPoint.y - point.y) <= 44 {
+                return
+            }
+        }
+        let coordinate = mapView.convert(point, toCoordinateFrom: mapView)
+        if let cluster = cluster(at: coordinate) {
+            viewModel.selectCluster(cluster)
+        }
+    }
+
+    /// 点在多边形内判定（射线法），命中任意一个版图环即返回该汇聚点。
+    /// 后添加的版图优先判定，保证重叠时命中视觉上最上层的区域。
+    private func cluster(at coordinate: CLLocationCoordinate2D) -> CityCluster? {
+        for region in currentRegions.reversed() {
+            for ring in region.rings where Self.contains(coordinate, in: ring) {
+                return region.cluster
+            }
+        }
+        return nil
+    }
+
+    private static func contains(_ point: CLLocationCoordinate2D,
+                                 in ring: [CLLocationCoordinate2D]) -> Bool {
+        guard ring.count >= 3 else { return false }
+        var inside = false
+        var j = ring.count - 1
+        for i in 0..<ring.count {
+            let pi = ring[i], pj = ring[j]
+            let intersect = ((pi.latitude > point.latitude) != (pj.latitude > point.latitude)) &&
+                (point.longitude < (pj.longitude - pi.longitude) *
+                    (point.latitude - pi.latitude) / (pj.latitude - pi.latitude) + pi.longitude)
+            if intersect { inside.toggle() }
+            j = i
+        }
+        return inside
     }
 
     /// 锁定地图方向：禁止旋转/倾斜，保留平移与缩放。
@@ -193,9 +245,10 @@ final class RootViewController: UIViewController {
     private func bindViewModel() {
         // 聚合点 / 轨迹 / 中心：照片、时间筛选、聚合级别任一变化都重绘地图
         viewModel.$allSpots
-            .combineLatest(viewModel.$timeFilter, viewModel.$clusterLevel, viewModel.$showTrack)
+            .combineLatest(viewModel.$timeFilter, viewModel.$clusterLevel,
+                           viewModel.$showTrack, viewModel.$showRegionNames)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _, _, _, _ in
+            .sink { [weak self] _, _, _, _, _ in
                 self?.renderMap()
             }
             .store(in: &cancellables)
@@ -226,6 +279,9 @@ final class RootViewController: UIViewController {
         }
         flowDots.removeAll()
         currentPolygons.removeAll()
+        currentRegions.removeAll()
+        annotationClusterMap.removeAll()
+        currentAnnotations.removeAll()
         // 点亮行政区版图（FR-11）：按当前聚合级别填充对应行政区的真实边界
         for cluster in clusters {
             let area = cluster.spots.first?.area
@@ -244,6 +300,8 @@ final class RootViewController: UIViewController {
             if rings.isEmpty, let province = area?.province {
                 rings = BoundaryService.shared.rings(for: .province, name: province)
             }
+            // 记录版图归属，供点击坐标反查（不依赖 SDK 回传的对象身份）
+            currentRegions.append((cluster: cluster, rings: rings))
             for ring in rings {
                 var coordinates = ring
                 guard let polygon = QPolygon(coordinates: &coordinates,
@@ -281,13 +339,17 @@ final class RootViewController: UIViewController {
             }
         }
 
-        // 聚合点（FR-02 / FR-03）
-        for cluster in clusters {
-            let annotation = QPointAnnotation()
-            annotation.coordinate = cluster.coordinate
-            annotation.title = cluster.name
-            annotation.subtitle = "\(cluster.count) 张照片"
-            mapView.addAnnotation(annotation)
+        // 聚合点（FR-02 / FR-03）：用户隐藏区域名时不添加名字标签，版图仍点亮、仍可点版图看照片
+        if viewModel.showRegionNames {
+            for cluster in clusters {
+                let annotation = QPointAnnotation()
+                annotation.coordinate = cluster.coordinate
+                annotation.title = cluster.name
+                annotation.subtitle = "\(cluster.count) 张照片"
+                annotationClusterMap[ObjectIdentifier(annotation)] = cluster
+                currentAnnotations.append(annotation)
+                mapView.addAnnotation(annotation)
+            }
         }
 
         // 进入 App 首次绘制全部汇聚点后，自动调整地图视野让所有点都落在屏幕内。
@@ -329,6 +391,8 @@ final class RootViewController: UIViewController {
 
     // MARK: - 弹窗
     private func presentCityPhotos(_ cluster: CityCluster) {
+        // 点击标注时手势与标注回调可能同时命中，防止重复弹出照片墙
+        guard presentedViewController == nil else { return }
         let photosView = CityPhotosView(cluster: cluster) { [weak self] in
             self?.dismiss(animated: true)
         }
@@ -401,21 +465,13 @@ extension RootViewController: QMapViewDelegate {
         return view
     }
 
-    /// 点击聚合点 → 展开城市照片
+    /// 点击聚合点 → 展开城市照片。
+    /// 用 annotation 对象地址直连汇聚点，不用 title 字符串查表（复用时 title 会错位串省）。
     func mapView(_ mapView: QMapView, didSelect view: QAnnotationView) {
-        guard let annotation = view.annotation,
-              let title = annotation.title?(),
-              let cluster = clusterLookup[title] else { return }
-        viewModel.selectCluster(cluster)
-    }
-
-    /// 点击点亮版图 → 展开对应行政区照片（SDK 仅对 QPolyline/QPolygon 回调）
-    /// 汇聚点名字存在版图的 userData 上，按名字查回汇聚点，避免对象地址复用串区。
-    func mapView(_ mapView: QMapView, didTap overlay: QOverlay) {
-        guard let polygon = overlay as? QPolygon,
-              let name = polygon.userData as? String,
-              let cluster = clusterLookup[name] else { return }
-        viewModel.selectCluster(cluster)
+        guard let annotation = view.annotation else { return }
+        if let cluster = annotationClusterMap[ObjectIdentifier(annotation)] {
+            viewModel.selectCluster(cluster)
+        }
     }
 
     // MARK: - 地图诊断回调（排查底图空白）
@@ -440,15 +496,24 @@ extension RootViewController: QMapViewDelegate {
     }
 }
 
+// MARK: - UIGestureRecognizerDelegate
+extension RootViewController: UIGestureRecognizerDelegate {
+    // 让点击手势与地图自带的平移/缩放/标注点击手势共存，不吞掉 SDK 事件
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        return true
+    }
+}
+
 /// 覆盖层容器：裁剪命中测试区域，让地图区域的手势穿透到底下的 QMapView。
 /// 顶部控制区（标题栏 + 时间筛选，含月份行）正常接收点击。
 private final class OverlayContainerView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard self.point(inside: point, with: event) else { return nil }
 
-        // 顶部控制区：状态栏以下约 295pt（标题栏 + 聚合级别 + 年份/月份/自定义筛选）
+        // 顶部控制区：状态栏以下约 150pt（标题栏 + 聚合下拉框 + 时间/隐藏下拉框）
         let safeTop = window?.safeAreaInsets.top ?? 0
-        if point.y <= safeTop + 295 {
+        if point.y <= safeTop + 150 {
             return super.hitTest(point, with: event)
         }
 

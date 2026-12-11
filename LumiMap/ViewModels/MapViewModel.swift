@@ -23,6 +23,7 @@ final class MapViewModel: ObservableObject {
     @Published var errorMessage: String?            // 错误信息
     @Published var mapDiagnostic = "地图初始化中…"   // 地图 SDK 诊断状态（排查底图空白用）
     @Published var showTrack = true                  // 是否显示时间轨迹（用户可切换）
+    @Published var showRegionNames = true            // 是否显示行政区域名标签（用户可切换）
 
     // MARK: - 服务
     private let photoService = PhotoLibraryService.shared
