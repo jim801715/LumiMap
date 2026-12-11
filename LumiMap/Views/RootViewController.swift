@@ -22,6 +22,7 @@ final class RootViewController: UIViewController {
     private var overlayHosting: UIHostingController<OverlayRootView>?
     private var cancellables = Set<AnyCancellable>()
     private var clusterLookup: [String: CityCluster] = [:]
+    private var polygonClusterMap: [ObjectIdentifier: CityCluster] = [:]  // 点亮版图 → 汇聚点（点击版图看照片）
     private var currentClusters: [CityCluster] = []
     private var currentSegments: [[CLLocationCoordinate2D]] = []
     private var flowDots: [FlowDotAnnotation] = []                // 沿连线流动的发光点
@@ -224,6 +225,7 @@ final class RootViewController: UIViewController {
             mapView.removeOverlays(overlays)
         }
         flowDots.removeAll()
+        polygonClusterMap.removeAll()
         // 点亮行政区版图（FR-11）：按当前聚合级别填充对应行政区的真实边界
         for cluster in clusters {
             let area = cluster.spots.first?.area
@@ -246,6 +248,8 @@ final class RootViewController: UIViewController {
                 var coordinates = ring
                 guard let polygon = QPolygon(coordinates: &coordinates,
                                              count: UInt(coordinates.count)) else { continue }
+                // 记录这块版图对应的汇聚点，供点击版图时打开照片墙
+                polygonClusterMap[ObjectIdentifier(polygon)] = cluster
                 mapView.add(polygon)
             }
         }
@@ -400,6 +404,13 @@ extension RootViewController: QMapViewDelegate {
         guard let annotation = view.annotation,
               let title = annotation.title?(),
               let cluster = clusterLookup[title] else { return }
+        viewModel.selectCluster(cluster)
+    }
+
+    /// 点击点亮版图 → 展开对应行政区照片（SDK 仅对 QPolyline/QPolygon 回调）
+    func mapView(_ mapView: QMapView, didTap overlay: QOverlay) {
+        guard let polygon = overlay as? QPolygon,
+              let cluster = polygonClusterMap[ObjectIdentifier(polygon)] else { return }
         viewModel.selectCluster(cluster)
     }
 
