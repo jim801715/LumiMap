@@ -3,12 +3,20 @@
 //  LumiMap
 //
 //  聚合级别图标下拉框（FR-02）：国家 / 省 / 市 / 区，默认「市」。
-//  纯图标胶囊样式（图标 + 下拉箭头，无文字），与时间、隐藏下拉框排成一行。
+//  纯图标胶囊样式（只有一个图标，无箭头无文字），与时间、隐藏下拉框排成一行。
+//  配色与地图点亮版图一致：systemOrange 浅橙底 + 橙色图标，菜单文字同为橙色。
 //
 
 import SwiftUI
 
-/// 浅色半透明胶囊 + 单个图标 + 下拉箭头（无文字），三个控制下拉框共用此样式。
+/// 胶囊配色：与地图点亮版图（UIColor.systemOrange）保持一致
+enum CapsulePalette {
+    static let tint = Color.orange                       // 图标 / 菜单文字 / 描边
+    static let background = Color.orange.opacity(0.22)   // 浅橙填充，对应点亮版图 28% 透明
+}
+
+/// 浅橙半透明胶囊 + 单个图标（无箭头、无文字），三个控制下拉框共用此样式。
+/// 下拉菜单内的文字由 .tint 统一着色为橙色，与胶囊匹配。
 struct IconCapsuleMenu<MenuContent: View>: View {
     let systemImage: String
     let accessibilityLabel: String
@@ -25,18 +33,14 @@ struct IconCapsuleMenu<MenuContent: View>: View {
         Menu {
             menuContent
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 15, weight: .semibold))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-            }
-            .foregroundStyle(.white)
-            .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
-            .frame(width: 54, height: 30)
-            .background(Color(.sRGB, red: 0.62, green: 0.66, blue: 0.55, opacity: 0.82))
-            .clipShape(Capsule())
+            Image(systemName: systemImage)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(CapsulePalette.tint)
+                .frame(width: 38, height: 30)
+                .background(CapsulePalette.background)
+                .clipShape(Capsule())
         }
+        .tint(CapsulePalette.tint)   // 下拉菜单选项文字 / 勾选标记均为橙色
         .accessibilityLabel(accessibilityLabel)
     }
 }
@@ -57,6 +61,7 @@ struct ClusterLevelView: View {
                         Text(item.rawValue)
                     }
                 }
+                .foregroundStyle(CapsulePalette.tint)
             }
         }
     }

@@ -28,12 +28,14 @@ struct TimeFilterView: View {
                 } label: {
                     Label("全部时间", systemImage: filter.isAll ? "checkmark" : "")
                 }
+                .foregroundStyle(CapsulePalette.tint)
                 ForEach(years, id: \.self) { year in
                     Button {
                         filter = .year(year)
                     } label: {
                         Label("\(year) 年", systemImage: filter.isYear(year) ? "checkmark" : "")
                     }
+                    .foregroundStyle(CapsulePalette.tint)
                 }
                 Divider()
                 Button {
@@ -43,6 +45,7 @@ struct TimeFilterView: View {
                 } label: {
                     Label("自定义时间段…", systemImage: filter.isRange ? "checkmark" : "calendar.badge.clock")
                 }
+                .foregroundStyle(CapsulePalette.tint)
             }
             .sheet(isPresented: $showCustomRange) {
                 customRangeSheet
@@ -57,12 +60,14 @@ struct TimeFilterView: View {
                     Label(showTrack ? "隐藏轨迹" : "显示轨迹",
                           systemImage: showTrack ? "eye.slash" : "eye")
                 }
+                .foregroundStyle(CapsulePalette.tint)
                 Button {
                     showRegionNames.toggle()
                 } label: {
                     Label(showRegionNames ? "隐藏区域名" : "显示区域名",
                           systemImage: showRegionNames ? "eye.slash" : "eye")
                 }
+                .foregroundStyle(CapsulePalette.tint)
             }
         }
     }
