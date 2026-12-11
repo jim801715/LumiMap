@@ -3,11 +3,64 @@
 //  LumiMap
 //
 //  照片详情页（FR-06）：大图 + 拍摄时间 + 地点 + 设备信息
+//  支持左右滑动切换同一聚合点内的上一张/下一张照片。
 //
 
 import SwiftUI
 
 struct PhotoDetailView: View {
+    let spots: [PhotoSpot]
+    @State private var selection: Int
+
+    init(spots: [PhotoSpot], initialIndex: Int) {
+        self.spots = spots
+        let clamped = min(max(initialIndex, 0), max(spots.count - 1, 0))
+        _selection = State(initialValue: clamped)
+    }
+
+    var body: some View {
+        TabView(selection: $selection) {
+            ForEach(Array(spots.enumerated()), id: \.element.id) { index, spot in
+                PhotoDetailPage(spot: spot)
+                    .tag(index)
+            }
+        }
+        .tabViewStyle(.page(indexDisplayMode: spots.count > 1 ? .automatic : .never))
+        .indexViewStyle(.page(backgroundDisplayMode: .always))
+        .navigationTitle(spots.indices.contains(selection)
+                         ? "照片详情 \(selection + 1)/\(spots.count)"
+                         : "照片详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                Button {
+                    move(by: -1)
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .disabled(selection <= 0)
+                .accessibilityLabel("上一张")
+
+                Button {
+                    move(by: 1)
+                } label: {
+                    Image(systemName: "chevron.right")
+                }
+                .disabled(selection >= spots.count - 1)
+                .accessibilityLabel("下一张")
+            }
+        }
+    }
+
+    private func move(by delta: Int) {
+        let target = selection + delta
+        guard spots.indices.contains(target) else { return }
+        withAnimation { selection = target }
+    }
+}
+
+/// 单张照片详情页（TabView 中的一页）
+private struct PhotoDetailPage: View {
     let spot: PhotoSpot
 
     @State private var fullImage: UIImage?
@@ -47,8 +100,6 @@ struct PhotoDetailView: View {
             }
             .padding()
         }
-        .navigationTitle("照片详情")
-        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             let imgId = PhotoLibraryService.shared.requestFullImage(for: spot.id) { img in
                 DispatchQueue.main.async { self.fullImage = img }

@@ -3,7 +3,7 @@
 //  LumiMap
 //
 //  时间筛选栏（FR-05）：时间下拉框（全部/年份/自定义时间段）+ 隐藏下拉框（轨迹/区域名）
-//  两个下拉框均为纯图标胶囊（图标 + 下拉箭头，无文字），与聚合下拉框排成一行。
+//  两个下拉框均为纯图标胶囊（单个图标，无文字、无箭头），与聚合下拉框排成一行。
 //
 
 import SwiftUI
@@ -28,7 +28,7 @@ struct TimeFilterView: View {
                 } label: {
                     Label("全部时间", systemImage: filter.isAll ? "checkmark" : "")
                 }
-                .font(.footnote)
+                .font(CapsulePalette.menuFont)
                 .foregroundStyle(CapsulePalette.tint)
                 ForEach(years, id: \.self) { year in
                     Button {
@@ -36,7 +36,7 @@ struct TimeFilterView: View {
                     } label: {
                         Label("\(year) 年", systemImage: filter.isYear(year) ? "checkmark" : "")
                     }
-                    .font(.footnote)
+                    .font(CapsulePalette.menuFont)
                 .foregroundStyle(CapsulePalette.tint)
                 }
                 Divider()
@@ -47,7 +47,7 @@ struct TimeFilterView: View {
                 } label: {
                     Label("自定义时间段…", systemImage: filter.isRange ? "checkmark" : "calendar.badge.clock")
                 }
-                .font(.footnote)
+                .font(CapsulePalette.menuFont)
                 .foregroundStyle(CapsulePalette.tint)
             }
             .sheet(isPresented: $showCustomRange) {
@@ -63,7 +63,7 @@ struct TimeFilterView: View {
                     Label(showTrack ? "隐藏轨迹" : "显示轨迹",
                           systemImage: showTrack ? "eye.slash" : "eye")
                 }
-                .font(.footnote)
+                .font(CapsulePalette.menuFont)
                 .foregroundStyle(CapsulePalette.tint)
                 Button {
                     showRegionNames.toggle()
@@ -71,7 +71,7 @@ struct TimeFilterView: View {
                     Label(showRegionNames ? "隐藏区域名" : "显示区域名",
                           systemImage: showRegionNames ? "eye.slash" : "eye")
                 }
-                .font(.footnote)
+                .font(CapsulePalette.menuFont)
                 .foregroundStyle(CapsulePalette.tint)
             }
         }

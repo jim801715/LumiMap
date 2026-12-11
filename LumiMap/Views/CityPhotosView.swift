@@ -21,9 +21,9 @@ struct CityPhotosView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header
                     LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(cluster.sortedSpots) { spot in
+                        ForEach(Array(cluster.sortedSpots.enumerated()), id: \.element.id) { index, spot in
                             NavigationLink {
-                                PhotoDetailView(spot: spot)
+                                PhotoDetailView(spots: cluster.sortedSpots, initialIndex: index)
                             } label: {
                                 PhotoThumbnailView(spot: spot, size: 110)
                             }

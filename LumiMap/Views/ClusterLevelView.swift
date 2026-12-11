@@ -13,6 +13,7 @@ import SwiftUI
 enum CapsulePalette {
     static let tint = Color.orange                       // 图标 / 菜单文字 / 描边
     static let background = Color.orange.opacity(0.22)   // 浅橙填充，对应点亮版图 28% 透明
+    static let menuFont = Font.system(size: 11)          // 下拉菜单选项字号（比 footnote 再小）
 }
 
 /// 浅橙半透明胶囊 + 单个图标（无箭头、无文字），三个控制下拉框共用此样式。
@@ -32,7 +33,7 @@ struct IconCapsuleMenu<MenuContent: View>: View {
     var body: some View {
         Menu {
             menuContent
-                .font(.footnote)   // 菜单选项字号调小（约 13pt），避免下拉菜单字体过大
+                .font(CapsulePalette.menuFont)   // 菜单选项统一 11pt，避免下拉菜单字体过大
         } label: {
             Image(systemName: systemImage)
                 .font(.system(size: 15, weight: .semibold))
@@ -57,9 +58,9 @@ struct ClusterLevelView: View {
                     level = item
                 } label: {
                     if level == item {
-                        Label(item.rawValue, systemImage: "checkmark").font(.footnote)
+                        Label(item.rawValue, systemImage: "checkmark").font(CapsulePalette.menuFont)
                     } else {
-                        Text(item.rawValue).font(.footnote)
+                        Text(item.rawValue).font(CapsulePalette.menuFont)
                     }
                 }
                 .foregroundStyle(CapsulePalette.tint)
