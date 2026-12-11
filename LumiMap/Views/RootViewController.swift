@@ -245,10 +245,17 @@ final class RootViewController: UIViewController {
     private func bindViewModel() {
         // 聚合点 / 轨迹 / 中心：照片、时间筛选、聚合级别任一变化都重绘地图
         viewModel.$allSpots
-            .combineLatest(viewModel.$timeFilter, viewModel.$clusterLevel,
-                           viewModel.$showTrack, viewModel.$showRegionNames)
+            .combineLatest(viewModel.$timeFilter, viewModel.$clusterLevel, viewModel.$showTrack)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _, _, _, _, _ in
+            .sink { [weak self] _, _, _, _ in
+                self?.renderMap()
+            }
+            .store(in: &cancellables)
+
+        // 区域名显示开关单独订阅（combineLatest 最多支持 4 个 publisher）
+        viewModel.$showRegionNames
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
                 self?.renderMap()
             }
             .store(in: &cancellables)
