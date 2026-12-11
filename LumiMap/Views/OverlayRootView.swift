@@ -21,19 +21,17 @@ struct OverlayRootView: View {
         // 即使子控件再设 .allowsHitTesting(true) 也不会生效。
         ZStack {
             VStack(spacing: 12) {
-                // 悬浮控制面板：标题 + 时间筛选包在一个毛玻璃卡片里，
-                // 卡片四周透出地图——地图铺满全屏，控件浮于其上。
+                // 悬浮控制区：不绘制整排共用的灰色卡片。
+                // 三个下拉框各自渲染为独立的毛玻璃圆形按钮，彼此分开悬浮在地图上。
                 VStack(spacing: 6) {
                     titleBar
-                    // 三个下拉框（聚合 / 时间 / 隐藏）统一为图标胶囊，排成一行
-                    HStack(spacing: 8) {
+                    HStack(spacing: 12) {
                         ClusterLevelView(level: $viewModel.clusterLevel)
                         TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears,
                                        showTrack: $viewModel.showTrack,
                                        showRegionNames: $viewModel.showRegionNames)
                     }
                 }
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 .padding(.horizontal, 12)
                 .padding(.top, 6)
 
