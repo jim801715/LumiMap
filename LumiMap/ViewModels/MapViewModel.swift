@@ -15,7 +15,7 @@ final class MapViewModel: ObservableObject {
     // MARK: - 发布状态
     @Published var allSpots: [PhotoSpot] = []       // 全部足迹点（已反查行政区）
     @Published var timeFilter: TimeFilter = .all    // 当前时间筛选
-    @Published var clusterLevel: ClusterLevel = .city // 聚合级别：国家/省/市/区，默认市
+    @Published var clusterLevel: ClusterLevel = .province // 聚合级别：国家/省/市/区，默认省
     @Published var selectedCluster: CityCluster?    // 选中的聚合点（点开看照片）
     @Published var isLoading = false                // 是否扫描中
     @Published var progress: Double = 0             // 扫描进度

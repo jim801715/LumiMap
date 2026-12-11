@@ -2,7 +2,7 @@
 //  ClusterLevel.swift
 //  LumiMap
 //
-//  照片聚合的行政级别（对应 FR-02）：国家 / 省 / 市 / 区，默认「市」。
+//  照片聚合的行政级别（对应 FR-02）：国家 / 省 / 市 / 区，默认「省」。
 //
 
 import Foundation
