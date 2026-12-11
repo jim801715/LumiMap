@@ -2,7 +2,8 @@
 //  ClusterLevelView.swift
 //  LumiMap
 //
-//  聚合级别切换栏（FR-02）：国家 / 省 / 市 / 区，默认「市」。
+//  聚合级别下拉框（FR-02）：国家 / 省 / 市 / 区，默认「市」。
+//  由原来的四个并列按钮改为单个下拉菜单，展开后选择级别。
 //
 
 import SwiftUI
@@ -12,27 +13,35 @@ struct ClusterLevelView: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text("聚合")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            ForEach(ClusterLevel.allCases) { item in
-                Button {
-                    level = item
-                } label: {
-                    Text(item.rawValue)
-                        .font(.caption.weight(.medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(level == item
-                                    ? Color.orange.opacity(0.75)
-                                    : Color(.tertiarySystemFill).opacity(0.5))
-                        .foregroundStyle(level == item ? .white : .primary)
-                        .cornerRadius(12)
+            Menu {
+                ForEach(ClusterLevel.allCases) { item in
+                    Button {
+                        level = item
+                    } label: {
+                        if level == item {
+                            Label(item.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(item.rawValue)
+                        }
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("聚合级别：\(item.rawValue)")
+            } label: {
+                HStack(spacing: 5) {
+                    Text("聚合")
+                        .font(.caption2)
+                        .foregroundStyle(.white.opacity(0.85))
+                    Text(level.rawValue)
+                        .font(.caption.weight(.semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.caption2)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.orange.opacity(0.75))
+                .foregroundStyle(.white)
+                .cornerRadius(12)
             }
+            .accessibilityLabel("聚合级别：\(level.rawValue)，点击展开选择")
         }
         .padding(.horizontal, 16)
     }
