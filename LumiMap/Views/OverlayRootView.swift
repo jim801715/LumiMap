@@ -25,10 +25,13 @@ struct OverlayRootView: View {
                 // 卡片四周透出地图——地图铺满全屏，控件浮于其上。
                 VStack(spacing: 6) {
                     titleBar
-                    ClusterLevelView(level: $viewModel.clusterLevel)
-                    TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears,
-                                   showTrack: $viewModel.showTrack,
-                                   showRegionNames: $viewModel.showRegionNames)
+                    // 三个下拉框（聚合 / 时间 / 隐藏）统一为图标胶囊，排成一行
+                    HStack(spacing: 8) {
+                        ClusterLevelView(level: $viewModel.clusterLevel)
+                        TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears,
+                                       showTrack: $viewModel.showTrack,
+                                       showRegionNames: $viewModel.showRegionNames)
+                    }
                 }
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
                 .padding(.horizontal, 12)

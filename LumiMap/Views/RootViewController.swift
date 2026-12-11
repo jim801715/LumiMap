@@ -513,14 +513,14 @@ extension RootViewController: UIGestureRecognizerDelegate {
 }
 
 /// 覆盖层容器：裁剪命中测试区域，让地图区域的手势穿透到底下的 QMapView。
-/// 顶部控制区（标题栏 + 时间筛选，含月份行）正常接收点击。
+/// 顶部控制区（标题栏 + 一行三个图标下拉框）正常接收点击。
 private final class OverlayContainerView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard self.point(inside: point, with: event) else { return nil }
 
-        // 顶部控制区：状态栏以下约 150pt（标题栏 + 聚合下拉框 + 时间/隐藏下拉框）
+        // 顶部控制区：状态栏以下约 110pt（标题栏 + 一排三个图标下拉框）
         let safeTop = window?.safeAreaInsets.top ?? 0
-        if point.y <= safeTop + 150 {
+        if point.y <= safeTop + 110 {
             return super.hitTest(point, with: event)
         }
 

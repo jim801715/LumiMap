@@ -2,7 +2,8 @@
 //  TimeFilterView.swift
 //  LumiMap
 //
-//  时间筛选栏（FR-05）：时间下拉框（全部/年份/月份/自定义时间段）+ 隐藏下拉框（轨迹/区域名）
+//  时间筛选栏（FR-05）：时间下拉框（全部/年份/自定义时间段）+ 隐藏下拉框（轨迹/区域名）
+//  两个下拉框均为纯图标胶囊（图标 + 下拉箭头，无文字），与聚合下拉框排成一行。
 //
 
 import SwiftUI
@@ -18,9 +19,10 @@ struct TimeFilterView: View {
     @State private var endDate = Date()
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             // 时间下拉框：全部 / 逐个年份 / 自定义时间段
-            Menu {
+            IconCapsuleMenu(systemImage: "clock",
+                            accessibilityLabel: "时间筛选：\(filter.shortLabel)，点击选择") {
                 Button {
                     filter = .all
                 } label: {
@@ -41,26 +43,14 @@ struct TimeFilterView: View {
                 } label: {
                     Label("自定义时间段…", systemImage: filter.isRange ? "checkmark" : "calendar.badge.clock")
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "clock")
-                    Text(filter.shortLabel)
-                    Image(systemName: "chevron.down")
-                        .font(.caption2)
-                }
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.blue.opacity(0.18))
-                .foregroundStyle(.primary)
-                .cornerRadius(12)
             }
             .sheet(isPresented: $showCustomRange) {
                 customRangeSheet
             }
 
             // 隐藏下拉框：可分别隐藏轨迹与区域名标签
-            Menu {
+            IconCapsuleMenu(systemImage: "eye.slash",
+                            accessibilityLabel: "隐藏选项，点击选择隐藏轨迹或区域名") {
                 Button {
                     showTrack.toggle()
                 } label: {
@@ -73,24 +63,8 @@ struct TimeFilterView: View {
                     Label(showRegionNames ? "隐藏区域名" : "显示区域名",
                           systemImage: showRegionNames ? "eye.slash" : "eye")
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "eye.slash")
-                    Text("隐藏")
-                    Image(systemName: "chevron.down")
-                        .font(.caption2)
-                }
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color(.tertiarySystemFill).opacity(0.6))
-                .foregroundStyle(.primary)
-                .cornerRadius(12)
             }
-
-            Spacer()
         }
-        .padding(.horizontal, 16)
     }
 
     private var customRangeSheet: some View {
