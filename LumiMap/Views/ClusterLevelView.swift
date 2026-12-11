@@ -32,6 +32,7 @@ struct IconCapsuleMenu<MenuContent: View>: View {
     var body: some View {
         Menu {
             menuContent
+                .font(.footnote)   // 菜单选项字号调小（约 13pt），避免下拉菜单字体过大
         } label: {
             Image(systemName: systemImage)
                 .font(.system(size: 15, weight: .semibold))
@@ -56,9 +57,9 @@ struct ClusterLevelView: View {
                     level = item
                 } label: {
                     if level == item {
-                        Label(item.rawValue, systemImage: "checkmark")
+                        Label(item.rawValue, systemImage: "checkmark").font(.footnote)
                     } else {
-                        Text(item.rawValue)
+                        Text(item.rawValue).font(.footnote)
                     }
                 }
                 .foregroundStyle(CapsulePalette.tint)
