@@ -3,10 +3,10 @@
 //  LumiMap
 //
 //  足迹回放（FR-12）：把当前筛选与聚合结果编排成「像视频一样」的时间轴。
-//  时间轴在「汇聚点镜头」与「轨迹段镜头」之间交替：
-//    - 汇聚点镜头：镜头放大到刚好容下该汇聚点（按行政区版图外接矩形），
-//      显示区域名 + 拍摄时间，并展示该汇聚点的一张代表照片。
-//    - 轨迹段镜头：镜头缩小到容下相邻两点之间的轨迹，光点从 A 跳到 B。
+//  时间轴按「画点 → 全屏照片 → 画轨迹」三段循环：
+//    - 画点：镜头放大到刚好容下该汇聚点（按行政区版图外接矩形），显示区域名 + 时间；
+//    - 全屏照片：把该汇聚点的一张代表照片铺满屏幕展示；
+//    - 画轨迹：镜头缩小到容下相邻两点之间的弧线，逐段画出，光点走到末端。
 //  整体按汇聚点时间升序从第一个点播到最后一个点。
 //
 
@@ -29,24 +29,36 @@ struct PlaybackStop: Identifiable {
     var name: String { cluster.name }
 }
 
-/// 一段回放镜头
+/// 一段回放镜头。节奏为「画点 → 全屏照片 → 画轨迹」循环：
+///   - point：在地图上画出一个汇聚点（累积保留），镜头放大、显示区域名/时间
+///   - photo：把该汇聚点的代表照片全屏铺满展示
+///   - transit：镜头缩小到两点范围，把弧线轨迹逐段画出，光点走到末端
 enum PlaybackStep: Identifiable {
-    case stop(PlaybackStop)                       // 汇聚点镜头
-    case transit(from: PlaybackStop, to: PlaybackStop)  // 轨迹段镜头
+    case point(PlaybackStop)                      // 画一个汇聚点
+    case photo(PlaybackStop)                      // 全屏展示该点代表照片
+    case transit(from: PlaybackStop, to: PlaybackStop)  // 画一段轨迹
 
     var id: String {
         switch self {
-        case .stop(let s): return "stop-\(s.id)"
+        case .point(let s): return "point-\(s.id)"
+        case .photo(let s): return "photo-\(s.id)"
         case .transit(let a, let b): return "transit-\(a.id)-\(b.id)"
         }
     }
 
-    /// 镜头时长（秒）：汇聚点停留久一点，轨迹跳转快一点
+    /// 镜头时长（秒）：画点短、全屏照片停留久、画轨迹适中
     var duration: TimeInterval {
         switch self {
-        case .stop: return 3.2
+        case .point: return 1.2
+        case .photo: return 2.6
         case .transit: return 1.5
         }
+    }
+
+    /// 该镜头是否处于照片全屏阶段（浮层据此切换全屏/紧凑形态）
+    var isPhotoPhase: Bool {
+        if case .photo = self { return true }
+        return false
     }
 }
 
@@ -84,12 +96,14 @@ enum PlaybackPlanBuilder {
 
         guard !stops.isEmpty else { return [] }
         var steps: [PlaybackStep] = []
-        steps.reserveCapacity(stops.count * 2 - 1)
+        steps.reserveCapacity(stops.count * 3 - 1)
         for (index, stop) in stops.enumerated() {
-            if index > 0 {
-                steps.append(.transit(from: stops[index - 1], to: stop))
+            // 节奏：画点 → 全屏照片 → （若有下一个点）画轨迹 → 重复
+            steps.append(.point(stop))
+            steps.append(.photo(stop))
+            if index + 1 < stops.count {
+                steps.append(.transit(from: stop, to: stops[index + 1]))
             }
-            steps.append(.stop(stop))
         }
         return steps
     }
