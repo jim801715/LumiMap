@@ -270,6 +270,9 @@ final class RootViewController: UIViewController {
         container.allowsBottomInteraction = { [weak self] in
             self?.playbackController.isActive ?? false
         }
+        container.allowsFullscreenInteraction = { [weak self] in
+            self?.playbackController.isPhotoPhase ?? false
+        }
         container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(hosting.view)
 
@@ -567,8 +570,10 @@ final class RootViewController: UIViewController {
         playbackElapsed = 0
         let step = playbackSteps[index]
         switch step {
-        case .stop(let stop):
+        case .point(let stop):
             // 【先画一个点】累积画出汇聚点标注并点亮其版图，切镜头时保留
+            playbackController.setPhotoPhase(false)
+            playbackController.setPhoto(nil)
             drawPlaybackPoint(stop)
             // 放大到容下该汇聚点（版图外接矩形）；底部只留紧凑控制条的高度，让版图与点居中可见
             fitCoordinates(stop.frameCoordinates, minimumSpan: 0.02,
@@ -579,23 +584,30 @@ final class RootViewController: UIViewController {
             label.title = PlaybackController.timeText(stop.date)
             playbackTempAnnotations.append(label)
             mapView.addAnnotation(label)
-            // 加载该汇聚点最早的一张照片
+            playbackController.update(stepIndex: index, progress: 0,
+                                      caption: "\(stop.name) · \(PlaybackController.timeText(stop.date)) · \(stop.photoCount)张")
+
+        case .photo(let stop):
+            // 【照片全屏】铺满屏展示该汇聚点时间最早的一张照片
             let generation = playbackGeneration
             playbackController.setPhoto(nil)
+            playbackController.setPhotoPhase(true,
+                                              dateText: "\(stop.name) · \(PlaybackController.timeText(stop.date))")
             if let spot = stop.representativePhoto {
                 playbackPhotoRequest = PhotoLibraryService.shared.requestThumbnail(
                     for: spot.id,
-                    targetSize: CGSize(width: 900, height: 700)
+                    targetSize: CGSize(width: 1400, height: 1400)
                 ) { [weak self] image in
                     guard let self, generation == self.playbackGeneration else { return }
                     Task { @MainActor in self.playbackController.setPhoto(image) }
                 }
             }
             playbackController.update(stepIndex: index, progress: 0,
-                                      caption: "\(stop.name) · \(PlaybackController.timeText(stop.date)) · \(stop.photoCount)张")
+                                      caption: "\(stop.name) · \(PlaybackController.timeText(stop.date))")
 
         case .transit(let from, let to):
             // 【再画一根线】缩小到容下这段轨迹，随后由 tick 逐帧把弧线画出来
+            playbackController.setPhotoPhase(false)
             playbackController.setPhoto(nil)
             let arc = RootViewController.arcPoints(from: from.cluster.coordinate,
                                                    to: to.cluster.coordinate)
@@ -893,9 +905,16 @@ extension RootViewController: UIGestureRecognizerDelegate {
 private final class OverlayContainerView: UIView {
     /// 回放进行中时放行底部控制卡片的点击；其余时间底部区域穿透给地图
     var allowsBottomInteraction: (() -> Bool)?
+    /// 照片全屏阶段：整个屏幕交给 SwiftUI 全屏视图处理（点击暂停、控制按钮）
+    var allowsFullscreenInteraction: (() -> Bool)?
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard self.point(inside: point, with: event) else { return nil }
+
+        // 照片全屏阶段：整屏接收点击
+        if allowsFullscreenInteraction?() == true {
+            return super.hitTest(point, with: event)
+        }
 
         // 顶部控制区：状态栏以下约 110pt（标题栏 + 一排三个图标下拉框 + 回放胶囊）
         let safeTop = window?.safeAreaInsets.top ?? 0
