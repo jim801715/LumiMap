@@ -102,7 +102,7 @@ struct PlaybackOverlayView: View {
                 .padding(.bottom, 18)
                 .background(
                     LinearGradient(colors: [.black.opacity(0.55), .clear],
-                                   start: .top, end: .bottom)
+                                   startPoint: .top, endPoint: .bottom)
                 )
                 Spacer()
             }
@@ -146,7 +146,7 @@ struct PlaybackOverlayView: View {
                 .padding(.bottom, 40)
                 .background(
                     LinearGradient(colors: [.clear, .black.opacity(0.65)],
-                                   start: .top, end: .bottom)
+                                   startPoint: .top, endPoint: .bottom)
                 )
             }
         }
