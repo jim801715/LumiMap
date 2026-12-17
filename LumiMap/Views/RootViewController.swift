@@ -44,6 +44,13 @@ final class RootViewController: UIViewController {
     private var playbackDot: FlowDotAnnotation?                   // 轨迹段镜头里从 A 跳到 B 的点
     private var playbackPhotoRequest: PHImageRequestID?           // 当前代表照片的加载请求
     private var playbackGeneration = 0                            // 防止异步照片回填到已切走的镜头
+    // 回放改为「从空白地图逐步画足迹」：已画出的点/版图/线累积保留，切镜头时不清空
+    private var playbackDrawnAnnotations: [QPointAnnotation] = []  // 已画出的汇聚点（累积）
+    private var playbackDrawnPolygons: [QPolygon] = []             // 已点亮的版图（累积）
+    private var playbackDrawnPolylines: [QPolyline] = []           // 已画出的轨迹线（累积）
+    private var playbackGrowingPolyline: QPolyline?                // 正在逐帧「画」出的当前轨迹线
+    private var playbackCurrentArc: [CLLocationCoordinate2D] = []  // 当前正在画的弧线采样点
+    private var playbackGrowingPointCount = 0                      // 已画到弧线的第几个采样点（生长节流）
 
     // MARK: - 生命周期
     override func viewDidLoad() {
@@ -462,6 +469,8 @@ final class RootViewController: UIViewController {
             viewModel.errorMessage = "当前没有可回放的足迹点。"
             return
         }
+        // 回放从「空白地图」开始：移除已画好的全部点、线、版图，随后按时间逐个画出
+        clearMapForDrawing()
         playbackSteps = steps
         playbackIndex = 0
         playbackElapsed = 0
@@ -474,6 +483,41 @@ final class RootViewController: UIViewController {
         playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             self?.tickPlayback()
         }
+    }
+
+    /// 回放开始：把地图上已渲染的标注、轨迹线、点亮版图全部移除，得到一张空白地图。
+    /// 只从地图移除视觉元素，currentClusters/currentSegments 等数据保留，结束时可完整恢复。
+    private func clearMapForDrawing() {
+        if let annotations = mapView.annotations { mapView.removeAnnotations(annotations) }
+        if let overlays = mapView.overlays as? [QOverlay] { mapView.removeOverlays(overlays) }
+        flowDots.removeAll()
+        playbackDrawnAnnotations.removeAll()
+        playbackDrawnPolygons.removeAll()
+        playbackDrawnPolylines.removeAll()
+        playbackTempAnnotations.removeAll()
+        playbackGrowingPolyline = nil
+        playbackCurrentArc = []
+        playbackGrowingPointCount = 0
+        playbackDot = nil
+    }
+
+    /// 累积画出一个汇聚点（橙色名字胶囊点）+ 点亮其行政区版图
+    private func drawPlaybackPoint(_ stop: PlaybackStop) {
+        // 版图点亮：与 renderMap 一致的橙色填充，随点一起出现
+        for ring in playbackRings(for: stop.cluster) {
+            var coordinates = ring
+            guard let polygon = QPolygon(coordinates: &coordinates,
+                                         count: UInt(coordinates.count)) else { continue }
+            mapView.add(polygon)
+            playbackDrawnPolygons.append(polygon)
+        }
+        // 汇聚点标注（复用普通点样式：名字胶囊 + 照片数），累积保留
+        let annotation = QPointAnnotation()
+        annotation.coordinate = stop.cluster.coordinate
+        annotation.title = stop.cluster.name
+        annotation.subtitle = "\(stop.photoCount) 张照片"
+        mapView.addAnnotation(annotation)
+        playbackDrawnAnnotations.append(annotation)
     }
 
     /// 暂停/继续：暂停时停掉定时器（保留当前镜头进度），继续时重置计时基准
@@ -501,6 +545,14 @@ final class RootViewController: UIViewController {
             playbackPhotoRequest = nil
         }
         clearPlaybackAnnotations()
+        // 移除尚未固化的生长线（中途停止时）
+        if let growing = playbackGrowingPolyline {
+            mapView.removeOverlays([growing])
+            playbackGrowingPolyline = nil
+        }
+        playbackGrowingPointCount = 0
+        // 回放开始时清空了地图，结束后重新渲染出完整的点、轨迹与版图
+        renderMap()
         playbackController.reset()
         // 回放结束恢复到全部汇聚点的总览视野
         if !currentClusters.isEmpty {
@@ -516,13 +568,15 @@ final class RootViewController: UIViewController {
         let step = playbackSteps[index]
         switch step {
         case .stop(let stop):
+            // 【先画一个点】累积画出汇聚点标注并点亮其版图，切镜头时保留
+            drawPlaybackPoint(stop)
             // 放大到容下该汇聚点（版图外接矩形）；底部只留紧凑控制条的高度，让版图与点居中可见
             fitCoordinates(stop.frameCoordinates, minimumSpan: 0.02,
                            edge: UIEdgeInsets(top: 150, left: 40, bottom: 220, right: 40))
-            // 区域名 + 时间标签
+            // 时间标签：只显示拍摄时间，浮在累积点胶囊的上方，避免重叠
             let label = PlaybackLabelAnnotation()
             label.coordinate = stop.cluster.coordinate
-            label.title = "\(stop.name) · \(PlaybackController.timeText(stop.date))"
+            label.title = PlaybackController.timeText(stop.date)
             playbackTempAnnotations.append(label)
             mapView.addAnnotation(label)
             // 加载该汇聚点最早的一张照片
@@ -541,7 +595,7 @@ final class RootViewController: UIViewController {
                                       caption: "\(stop.name) · \(PlaybackController.timeText(stop.date)) · \(stop.photoCount)张")
 
         case .transit(let from, let to):
-            // 缩小到容下这段轨迹（两点之间的弧线）
+            // 【再画一根线】缩小到容下这段轨迹，随后由 tick 逐帧把弧线画出来
             playbackController.setPhoto(nil)
             let arc = RootViewController.arcPoints(from: from.cluster.coordinate,
                                                    to: to.cluster.coordinate)
@@ -559,6 +613,7 @@ final class RootViewController: UIViewController {
             mapView.addAnnotation(start)
             mapView.addAnnotation(end)
 
+            // 流动光点跟着线走：始终位于当前已画出线段的末端
             let dot = FlowDotAnnotation()
             dot.path = arc
             dot.progress = 0
@@ -567,9 +622,47 @@ final class RootViewController: UIViewController {
             playbackDot = dot
             playbackTempAnnotations.append(dot)
             mapView.addAnnotation(dot)
+
+            // 从空线开始，随 playhead 逐段画出这条弧线
+            playbackCurrentArc = arc
+            playbackGrowingPointCount = 0
+            if let old = playbackGrowingPolyline {
+                mapView.removeOverlays([old])
+                playbackGrowingPolyline = nil
+            }
             playbackController.update(stepIndex: index, progress: 0,
                                       caption: "\(from.name) → \(to.name)")
         }
+    }
+
+    /// 按播放进度把当前弧线逐段画出来：只保留从起点到当前位置的一段线，
+    /// 每跨过一个采样点才重建一次 overlay（节流），光点停在线的末端。
+    private func drawGrowingLine(progress: Double) {
+        let arc = playbackCurrentArc
+        guard arc.count >= 2 else { return }
+        // 画到 [2, arc.count] 个点；progress=0 时至少画出起点到第一个采样点的一小段
+        let targetCount = max(2, Int((Double(arc.count - 1) * progress).rounded(.up)) + 1)
+        let clamped = min(targetCount, arc.count)
+        guard clamped != playbackGrowingPointCount else { return }
+
+        if let old = playbackGrowingPolyline {
+            mapView.removeOverlays([old])
+            playbackGrowingPolyline = nil
+        }
+        var coords = Array(arc.prefix(clamped))
+        guard let line = QPolyline(coordinates: &coords, count: UInt(coords.count)) else { return }
+        mapView.add(line)
+        playbackGrowingPolyline = line
+        playbackGrowingPointCount = clamped
+    }
+
+    /// transit 段结束时，把生长线固化到累积集合，避免被下一次 clearPlaybackAnnotations 误移除
+    private func commitGrowingLine() {
+        if let line = playbackGrowingPolyline {
+            playbackDrawnPolylines.append(line)
+            playbackGrowingPolyline = nil
+        }
+        playbackGrowingPointCount = 0
     }
 
     /// 定时器每帧推进：更新进度、轨迹点位置，到时长末尾切到下一镜头
@@ -585,25 +678,31 @@ final class RootViewController: UIViewController {
         let duration = step.duration
         let progress = min(playbackElapsed / duration, 1)
 
-        if case .transit = step, let dot = playbackDot {
-            dot.progress = progress
-            let path = dot.path
-            if path.count >= 2 {
-                let scaled = progress * Double(path.count - 1)
-                let i = Int(scaled)
-                let frac = scaled - Double(i)
-                let a = path[i]
-                let b = path[min(i + 1, path.count - 1)]
-                dot.coordinate = CLLocationCoordinate2D(
-                    latitude: a.latitude + (b.latitude - a.latitude) * frac,
-                    longitude: a.longitude + (b.longitude - a.longitude) * frac
-                )
+        if case .transit = step {
+            // 线随播放进度逐段画出，光点停在当前线段的末端
+            drawGrowingLine(progress: progress)
+            if let dot = playbackDot {
+                dot.progress = progress
+                let path = dot.path
+                if path.count >= 2 {
+                    let scaled = progress * Double(path.count - 1)
+                    let i = Int(scaled)
+                    let frac = scaled - Double(i)
+                    let a = path[i]
+                    let b = path[min(i + 1, path.count - 1)]
+                    dot.coordinate = CLLocationCoordinate2D(
+                        latitude: a.latitude + (b.latitude - a.latitude) * frac,
+                        longitude: a.longitude + (b.longitude - a.longitude) * frac
+                    )
+                }
             }
         }
         playbackController.update(stepIndex: playbackIndex, progress: progress,
                                   caption: playbackController.caption)
 
         if progress >= 1 {
+            // 这段轨迹已画完，固化到累积集合，后续镜头切换保留
+            if case .transit = step { commitGrowingLine() }
             let next = playbackIndex + 1
             if next < playbackSteps.count {
                 enterPlaybackStep(at: next)
@@ -682,7 +781,8 @@ extension RootViewController: QMapViewDelegate {
             }
             view?.annotation = annotation
             view?.canShowCallout = false
-            view?.centerOffset = .zero
+            // 时间胶囊上移，浮在累积汇聚点胶囊的上方，避免两者重叠
+            view?.centerOffset = CGVector(dx: 0, dy: -24)
             view?.image = PlaybackLabelRenderer.image(text: label.title() ?? "")
             return view
         }
