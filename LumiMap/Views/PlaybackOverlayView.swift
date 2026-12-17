@@ -2,11 +2,9 @@
 //  PlaybackOverlayView.swift
 //  LumiMap
 //
-//  足迹回放浮层（FR-13）：底部紧凑控制条。
-//  刻意不做大卡片——回放时地图本身必须可见：
-//    - 汇聚点镜头：地图放大到该行政区版图，地图上显示汇聚点与「区域名 · 时间」标签
-//    - 轨迹镜头：地图缩到两点范围，地图上显示起点/终点两个圆点，光点沿真实弧线跳
-//  控制条只占屏幕底部一小条：小照片缩略图 + 序号/说明 + 进度 + 播放/倍速/停止。
+//  足迹回放浮层（FR-13）。节奏为「画点 → 全屏照片 → 画轨迹」循环：
+//    - 画点/轨迹镜头：只显示底部紧凑控制条，地图本身必须可见（汇聚点与轨迹起终点在地图上）。
+//    - 全屏照片镜头：照片铺满整屏展示，像看视频里的一张照片；暂停/倍速/停止仍可用。
 //
 
 import SwiftUI
@@ -40,7 +38,7 @@ struct PlaybackCapsule: View {
     }
 }
 
-/// 回放底部紧凑控制条：不遮挡地图，地图上的汇聚点/轨迹点始终可见
+/// 回放浮层：照片阶段全屏铺满，其余阶段底部紧凑控制条
 struct PlaybackOverlayView: View {
     @ObservedObject var controller: PlaybackController
     let onPause: () -> Void
@@ -48,38 +46,135 @@ struct PlaybackOverlayView: View {
     let onSpeed: (Double) -> Void
 
     var body: some View {
-        VStack {
-            Spacer()
+        ZStack {
             if controller.isActive {
-                controlBar
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 96)   // 让开底部统计栏
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                if controller.isPhotoPhase {
+                    fullscreenPhoto
+                        .transition(.opacity)
+                } else {
+                    compactControlBar
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
         }
+        .animation(.easeInOut(duration: 0.28), value: controller.isPhotoPhase)
         .animation(.easeInOut(duration: 0.25), value: controller.isActive)
+    }
+
+    // MARK: - 全屏照片阶段
+
+    private var fullscreenPhoto: some View {
+        ZStack {
+            // 黑色底 + 照片等比铺满
+            Color.black.ignoresSafeArea()
+            if let image = controller.photo {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: screenWidth, height: screenHeight)
+                    .clipped()
+                    .ignoresSafeArea()
+            } else {
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .tint(.white)
+                    .scaleEffect(1.4)
+            }
+
+            // 点击照片区域：暂停 / 继续（下方控制按钮层级更高，点击不穿透）
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onPause)
+
+            // 顶部信息（渐变遮罩，不拦截点击）
+            VStack {
+                VStack(spacing: 4) {
+                    Text("\(controller.stepIndex + 1) / \(controller.stepCount)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.75))
+                    Text(controller.photoDateText.isEmpty ? controller.caption : controller.photoDateText)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 56)
+                .padding(.bottom, 18)
+                .background(
+                    LinearGradient(colors: [.black.opacity(0.55), .clear],
+                                   start: .top, end: .bottom)
+                )
+                Spacer()
+            }
+            .allowsHitTesting(false)
+
+            // 底部控制（渐变遮罩）
+            VStack {
+                Spacer()
+                VStack(spacing: 12) {
+                    ProgressView(value: Double(controller.stepIndex) + controller.progress,
+                                 total: Double(max(controller.stepCount, 1)))
+                        .progressViewStyle(.linear)
+                        .tint(CapsulePalette.tint)
+                    HStack(spacing: 28) {
+                        Button {
+                            onPause()
+                        } label: {
+                            Image(systemName: controller.isPaused ? "play.circle.fill" : "pause.circle.fill")
+                                .font(.system(size: 30))
+                                .foregroundStyle(.white)
+                        }
+                        Button {
+                            onSpeed(nextSpeed())
+                        } label: {
+                            Text("\(controller.speed, specifier: "%.1f")×")
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(minWidth: 48)
+                        }
+                        Button {
+                            onStop()
+                        } label: {
+                            Text("停止")
+                                .font(.headline)
+                                .foregroundStyle(.white.opacity(0.9))
+                        }
+                    }
+                }
+                .padding(.horizontal, 24)
+                .padding(.top, 18)
+                .padding(.bottom, 40)
+                .background(
+                    LinearGradient(colors: [.clear, .black.opacity(0.65)],
+                                   start: .top, end: .bottom)
+                )
+            }
+        }
+        .frame(width: screenWidth, height: screenHeight)
+        .ignoresSafeArea()
+    }
+
+    // MARK: - 紧凑控制条（画点 / 轨迹阶段，地图可见）
+
+    private var compactControlBar: some View {
+        VStack {
+            Spacer()
+            controlBar
+                .padding(.horizontal, 16)
+                .padding(.bottom, 96)   // 让开底部统计栏
+        }
     }
 
     private var controlBar: some View {
         VStack(spacing: 10) {
-            // 顶部信息行：小照片缩略图（汇聚点镜头显示真实照片）+ 序号 + 说明
+            // 顶部信息行：图标提示 + 序号 + 说明
             HStack(spacing: 10) {
-                if let image = controller.photo {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 48, height: 48)
-                        .clipped()
-                        .cornerRadius(8)
-                } else {
-                    // 轨迹段镜头：地图上已在放真实弧线与光点，这里只放一个小图标提示
-                    Image(systemName: "paperplane.fill")
-                        .font(.title3)
-                        .foregroundStyle(CapsulePalette.tint)
-                        .frame(width: 48, height: 48)
-                        .background(CapsulePalette.tint.opacity(0.12),
-                                    in: RoundedRectangle(cornerRadius: 8))
-                }
+                Image(systemName: "paperplane.fill")
+                    .font(.title3)
+                    .foregroundStyle(CapsulePalette.tint)
+                    .frame(width: 48, height: 48)
+                    .background(CapsulePalette.tint.opacity(0.12),
+                                in: RoundedRectangle(cornerRadius: 8))
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(controller.stepIndex + 1) / \(controller.stepCount)")
                         .font(.caption2.weight(.semibold))
@@ -136,4 +231,7 @@ struct PlaybackOverlayView: View {
         default: return 0.5
         }
     }
+
+    private var screenWidth: CGFloat { UIScreen.main.bounds.width }
+    private var screenHeight: CGFloat { UIScreen.main.bounds.height }
 }
