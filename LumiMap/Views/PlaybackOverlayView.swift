@@ -65,14 +65,27 @@ struct PlaybackOverlayView: View {
 
     private var fullscreenPhoto: some View {
         ZStack {
-            // 黑色底 + 照片等比铺满
+            // 黑色底（仅作兜底）
             Color.black.ignoresSafeArea()
             if let image = controller.photo {
+                // 底层：同一张照片放大模糊铺满，填补完整显示留下的空白区域。
+                // 放大 1.1 倍避免模糊后边缘露出黑底；压暗一点让上层原图更突出。
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
                     .frame(width: screenWidth, height: screenHeight)
                     .clipped()
+                    .scaleEffect(1.1)
+                    .blur(radius: 28)
+                    .overlay(Color.black.opacity(0.3))
+                    .ignoresSafeArea()
+
+                // 上层：整张照片完整显示（scaleToFit）。
+                // 横图不再被裁掉左右两侧，竖图本就接近满屏，模糊底几乎不可见。
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: screenWidth, height: screenHeight)
                     .ignoresSafeArea()
             } else {
                 ProgressView()
