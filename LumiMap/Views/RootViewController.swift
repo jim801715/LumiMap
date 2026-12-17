@@ -782,7 +782,7 @@ extension RootViewController: QMapViewDelegate {
             view?.annotation = annotation
             view?.canShowCallout = false
             // 时间胶囊上移，浮在累积汇聚点胶囊的上方，避免两者重叠
-            view?.centerOffset = CGVector(dx: 0, dy: -24)
+            view?.centerOffset = CGPoint(x: 0, y: -24)
             view?.image = PlaybackLabelRenderer.image(text: label.title() ?? "")
             return view
         }
