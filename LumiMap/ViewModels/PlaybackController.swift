@@ -20,7 +20,9 @@ final class PlaybackController: ObservableObject {
     @Published var speed: Double = 1.0       // 播放倍速：0.5 / 1 / 2
     @Published var progress: Double = 0      // 当前镜头内进度 0~1
     @Published var caption = ""              // 镜头说明：区域名 · 时间
-    @Published var photo: UIImage?           // 汇聚点镜头展示的照片
+    @Published var photo: UIImage?           // 全屏展示的照片
+    @Published var isPhotoPhase = false      // 当前是否为「照片全屏」阶段
+    @Published var photoDateText = ""        // 全屏照片上的拍摄时间
 
     var canPlay: Bool { stepCount > 0 }
 
@@ -29,8 +31,10 @@ final class PlaybackController: ObservableObject {
         stepIndex = 0
         progress = 0
         isPaused = false
-        photo = nil
         caption = ""
+        photo = nil
+        isPhotoPhase = false
+        photoDateText = ""
         isActive = count > 0
     }
 
@@ -42,6 +46,12 @@ final class PlaybackController: ObservableObject {
 
     func setPhoto(_ image: UIImage?) { photo = image }
 
+    /// 进入/退出照片全屏阶段
+    func setPhotoPhase(_ active: Bool, dateText: String = "") {
+        isPhotoPhase = active
+        photoDateText = dateText
+    }
+
     func reset() {
         isActive = false
         isPaused = false
@@ -50,6 +60,8 @@ final class PlaybackController: ObservableObject {
         progress = 0
         caption = ""
         photo = nil
+        isPhotoPhase = false
+        photoDateText = ""
     }
 
     /// 格式化镜头时间：2024年3月
