@@ -516,9 +516,9 @@ final class RootViewController: UIViewController {
         let step = playbackSteps[index]
         switch step {
         case .stop(let stop):
-            // 放大到容下该汇聚点（版图外接矩形），顶部控件与底部回放卡留白
+            // 放大到容下该汇聚点（版图外接矩形）；底部只留紧凑控制条的高度，让版图与点居中可见
             fitCoordinates(stop.frameCoordinates, minimumSpan: 0.02,
-                           edge: UIEdgeInsets(top: 150, left: 40, bottom: 360, right: 40))
+                           edge: UIEdgeInsets(top: 150, left: 40, bottom: 220, right: 40))
             // 区域名 + 时间标签
             let label = PlaybackLabelAnnotation()
             label.coordinate = stop.cluster.coordinate
@@ -546,7 +546,19 @@ final class RootViewController: UIViewController {
             let arc = RootViewController.arcPoints(from: from.cluster.coordinate,
                                                    to: to.cluster.coordinate)
             fitCoordinates(arc, minimumSpan: 0.04,
-                           edge: UIEdgeInsets(top: 150, left: 40, bottom: 360, right: 40))
+                           edge: UIEdgeInsets(top: 150, left: 40, bottom: 220, right: 40))
+
+            // 轨迹镜头：在地图上明确标出起点与终点两个圆点（之前只有一个流动光点，
+            // 两端汇聚点标注又可能不在镜头内，用户看不到「两个点」）。
+            let start = PlaybackEndpointAnnotation()
+            start.coordinate = from.cluster.coordinate
+            let end = PlaybackEndpointAnnotation()
+            end.coordinate = to.cluster.coordinate
+            playbackTempAnnotations.append(start)
+            playbackTempAnnotations.append(end)
+            mapView.addAnnotation(start)
+            mapView.addAnnotation(end)
+
             let dot = FlowDotAnnotation()
             dot.path = arc
             dot.progress = 0
@@ -674,6 +686,18 @@ extension RootViewController: QMapViewDelegate {
             view?.image = PlaybackLabelRenderer.image(text: label.title() ?? "")
             return view
         }
+        // 轨迹镜头起终点：地图上醒目的橙色圆点，不参与点击展开照片
+        if annotation is PlaybackEndpointAnnotation {
+            let identifier = "PlaybackEndpoint"
+            var view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
+            if view == nil {
+                view = QAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+            }
+            view?.annotation = annotation
+            view?.canShowCallout = false
+            view?.image = PlaybackEndpointRenderer.image
+            return view
+        }
         // 动线光点：沿弧线循环流动的发光点，不参与点击展开照片
         if annotation is FlowDotAnnotation {
             let identifier = "TrackFlowDot"
@@ -793,11 +817,32 @@ private final class OverlayContainerView: UIView {
 /// 回放标签标注：显示「区域名 · 时间」，点击不展开照片
 private final class PlaybackLabelAnnotation: QPointAnnotation {}
 
+/// 轨迹镜头起点/终点标注：地图上醒目的橙色圆点，点击不展开照片
+private final class PlaybackEndpointAnnotation: QPointAnnotation {}
+
 /// 动线光点标注：记录该光点所在弧线的采样点路径与动画进度，点击时不展开照片
 private final class FlowDotAnnotation: QPointAnnotation {
     var path: [CLLocationCoordinate2D] = []   // 所在弧线的采样点，光点沿此路径插值流动
     var progress: Double = 0                  // 0→1，循环
     var secondsPerLap: TimeInterval = 3
+}
+
+/// 用 Core Graphics 生成轨迹镜头起终点的大橙色圆点（白边 + 橙色实心 + 内圈）
+private enum PlaybackEndpointRenderer {
+    static let image: UIImage = {
+        let size = CGSize(width: 30, height: 30)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { _ in
+            UIColor.systemOrange.withAlphaComponent(0.22).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 30, height: 30)).fill()
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 3, y: 3, width: 24, height: 24)).fill()
+            UIColor.systemOrange.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 5, y: 5, width: 20, height: 20)).fill()
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 11, y: 11, width: 8, height: 8)).fill()
+        }
+    }()
 }
 
 /// 用 Core Graphics 生成带光晕的暖橙光点（在弧线上流动）

@@ -2,9 +2,11 @@
 //  PlaybackOverlayView.swift
 //  LumiMap
 //
-//  足迹回放浮层（FR-12）：像视频一样的播放控制卡片。
-//  汇聚点镜头展示一张代表照片 + 区域名时间；轨迹镜头展示跳转提示。
-//  控制条：播放/暂停、停止、倍速、进度。
+//  足迹回放浮层（FR-13）：底部紧凑控制条。
+//  刻意不做大卡片——回放时地图本身必须可见：
+//    - 汇聚点镜头：地图放大到该行政区版图，地图上显示汇聚点与「区域名 · 时间」标签
+//    - 轨迹镜头：地图缩到两点范围，地图上显示起点/终点两个圆点，光点沿真实弧线跳
+//  控制条只占屏幕底部一小条：小照片缩略图 + 序号/说明 + 进度 + 播放/倍速/停止。
 //
 
 import SwiftUI
@@ -32,14 +34,13 @@ struct PlaybackCapsule: View {
                 .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
         }
         .buttonStyle(.plain)
-        // 关键：不要按 canPlay 禁用胶囊。canPlay 依赖 stepCount，而 stepCount 只有点击播放后
-        // 执行 prepare() 才会 > 0；一旦禁用就成了「永远点不了」的死锁。
-        // 保持任何时候都可点击，由 startPlayback() 判断是否真的有可回放数据并给出提示。
+        // 不要按 canPlay 禁用：canPlay 依赖 stepCount，只有点击后 prepare() 才 > 0，
+        // 禁用会变成「永远点不了」的死锁。由 startPlayback() 判断数据并提示。
         .accessibilityLabel(controller.isActive ? "停止回放" : "播放足迹回放")
     }
 }
 
-/// 回放浮层：照片/跳转画面 + 底部控制条
+/// 回放底部紧凑控制条：不遮挡地图，地图上的汇聚点/轨迹点始终可见
 struct PlaybackOverlayView: View {
     @ObservedObject var controller: PlaybackController
     let onPause: () -> Void
@@ -50,8 +51,8 @@ struct PlaybackOverlayView: View {
         VStack {
             Spacer()
             if controller.isActive {
-                card
-                    .padding(.horizontal, 20)
+                controlBar
+                    .padding(.horizontal, 16)
                     .padding(.bottom, 96)   // 让开底部统计栏
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -59,45 +60,35 @@ struct PlaybackOverlayView: View {
         .animation(.easeInOut(duration: 0.25), value: controller.isActive)
     }
 
-    private var card: some View {
-        VStack(spacing: 12) {
-            // 画面区：汇聚点显示照片，轨迹段显示跳转动画提示
-            ZStack {
+    private var controlBar: some View {
+        VStack(spacing: 10) {
+            // 顶部信息行：小照片缩略图（汇聚点镜头显示真实照片）+ 序号 + 说明
+            HStack(spacing: 10) {
                 if let image = controller.photo {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFill()
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 220)
+                        .frame(width: 48, height: 48)
                         .clipped()
-                        .cornerRadius(12)
+                        .cornerRadius(8)
                 } else {
-                    transitScene
-                        .frame(height: 220)
+                    // 轨迹段镜头：地图上已在放真实弧线与光点，这里只放一个小图标提示
+                    Image(systemName: "paperplane.fill")
+                        .font(.title3)
+                        .foregroundStyle(CapsulePalette.tint)
+                        .frame(width: 48, height: 48)
+                        .background(CapsulePalette.tint.opacity(0.12),
+                                    in: RoundedRectangle(cornerRadius: 8))
                 }
-
-                // 顶部序号 + 时间说明
-                VStack {
-                    HStack {
-                        Text("\(controller.stepIndex + 1) / \(controller.stepCount)")
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(.ultraThinMaterial, in: Capsule())
-                        Spacer()
-                    }
-                    Spacer()
-                    if !controller.caption.isEmpty {
-                        Text(controller.caption)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .shadow(radius: 2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.bottom, 8)
-                            .padding(.horizontal, 4)
-                    }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("\(controller.stepIndex + 1) / \(controller.stepCount)")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Text(controller.caption.isEmpty ? "足迹回放" : controller.caption)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(1)
                 }
-                .padding(10)
+                Spacer()
             }
 
             // 进度条
@@ -129,36 +120,13 @@ struct PlaybackOverlayView: View {
                 Spacer()
             }
         }
-        .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .padding(12)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
         .overlay(
-            RoundedRectangle(cornerRadius: 18)
+            RoundedRectangle(cornerRadius: 16)
                 .strokeBorder(CapsulePalette.tint.opacity(0.25), lineWidth: 0.8)
         )
         .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
-    }
-
-    /// 轨迹段镜头：光点沿弧线从左跳到右
-    private var transitScene: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 12)
-                .fill(CapsulePalette.tint.opacity(0.08))
-            Path { path in
-                let w: CGFloat = 260, h: CGFloat = 90
-                path.move(to: CGPoint(x: (390 - w) / 2, y: 150))
-                path.addCurve(to: CGPoint(x: (390 + w) / 2, y: 150),
-                              control1: CGPoint(x: 150, y: 150 - h),
-                              control2: CGPoint(x: 240, y: 150 - h))
-            }
-            .stroke(CapsulePalette.tint.opacity(0.55), style: StrokeStyle(lineWidth: 2.5, dash: [6, 4]))
-        }
-        .overlay(
-            Image(systemName: "paperplane.fill")
-                .font(.title2)
-                .foregroundStyle(CapsulePalette.tint)
-                .offset(x: -130 + 260 * CGFloat(controller.progress),
-                        y: -40 * sin(CGFloat(controller.progress) * .pi))
-        )
     }
 
     private func nextSpeed() -> Double {
