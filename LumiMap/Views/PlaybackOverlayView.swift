@@ -17,7 +17,7 @@ struct PlaybackCapsule: View {
     var body: some View {
         Button(action: onToggle) {
             Image(systemName: controller.isActive ? "stop.fill" : "play.fill")
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(CapsulePalette.tint)
                 .frame(width: CapsulePalette.circleSize, height: CapsulePalette.circleSize)
                 .background(
@@ -32,8 +32,9 @@ struct PlaybackCapsule: View {
                 .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
         }
         .buttonStyle(.plain)
-        .disabled(!controller.canPlay && !controller.isActive)
-        .opacity((controller.canPlay || controller.isActive) ? 1 : 0.45)
+        // 关键：不要按 canPlay 禁用胶囊。canPlay 依赖 stepCount，而 stepCount 只有点击播放后
+        // 执行 prepare() 才会 > 0；一旦禁用就成了「永远点不了」的死锁。
+        // 保持任何时候都可点击，由 startPlayback() 判断是否真的有可回放数据并给出提示。
         .accessibilityLabel(controller.isActive ? "停止回放" : "播放足迹回放")
     }
 }
