@@ -48,13 +48,13 @@ struct PlaybackOverlayView: View {
     var body: some View {
         ZStack {
             if controller.isActive {
+                // 全屏照片只作为背景层出现/消失（纯透明度，不带位移）。
+                // 控制坞位置固定，两个阶段共用同一视图，暂停按钮不会上下跑。
                 if controller.isPhotoPhase {
                     fullscreenPhoto
                         .transition(.opacity)
-                } else {
-                    compactControlBar
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                controlDock
             }
         }
         .animation(.easeInOut(duration: 0.28), value: controller.isPhotoPhase)
@@ -94,12 +94,12 @@ struct PlaybackOverlayView: View {
                     .scaleEffect(1.4)
             }
 
-            // 点击照片区域：暂停 / 继续（下方控制按钮层级更高，点击不穿透）
+            // 点击照片区域：暂停 / 继续（控制坞层级更高，点击不穿透）
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onPause)
 
-            // 顶部信息（渐变遮罩，不拦截点击）
+            // 顶部信息（渐变遮罩，不拦截点击）。底部控制已移到共用 controlDock。
             VStack {
                 VStack(spacing: 4) {
                     Text("\(controller.stepIndex + 1) / \(controller.stepCount)")
@@ -120,56 +120,14 @@ struct PlaybackOverlayView: View {
                 Spacer()
             }
             .allowsHitTesting(false)
-
-            // 底部控制（渐变遮罩）
-            VStack {
-                Spacer()
-                VStack(spacing: 12) {
-                    ProgressView(value: Double(controller.stepIndex) + controller.progress,
-                                 total: Double(max(controller.stepCount, 1)))
-                        .progressViewStyle(.linear)
-                        .tint(CapsulePalette.tint)
-                    HStack(spacing: 28) {
-                        Button {
-                            onPause()
-                        } label: {
-                            Image(systemName: controller.isPaused ? "play.circle.fill" : "pause.circle.fill")
-                                .font(.system(size: 30))
-                                .foregroundStyle(.white)
-                        }
-                        Button {
-                            onSpeed(nextSpeed())
-                        } label: {
-                            Text("\(controller.speed, specifier: "%.1f")×")
-                                .font(.headline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .frame(minWidth: 48)
-                        }
-                        Button {
-                            onStop()
-                        } label: {
-                            Text("停止")
-                                .font(.headline)
-                                .foregroundStyle(.white.opacity(0.9))
-                        }
-                    }
-                }
-                .padding(.horizontal, 24)
-                .padding(.top, 18)
-                .padding(.bottom, 40)
-                .background(
-                    LinearGradient(colors: [.clear, .black.opacity(0.65)],
-                                   startPoint: .top, endPoint: .bottom)
-                )
-            }
         }
         .frame(width: screenWidth, height: screenHeight)
         .ignoresSafeArea()
     }
 
-    // MARK: - 紧凑控制条（画点 / 轨迹阶段，地图可见）
+    // MARK: - 共用控制坞（两个阶段位置固定，暂停按钮不跳动）
 
-    private var compactControlBar: some View {
+    private var controlDock: some View {
         VStack {
             Spacer()
             controlBar
