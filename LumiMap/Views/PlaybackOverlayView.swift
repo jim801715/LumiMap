@@ -38,23 +38,19 @@ struct PlaybackCapsule: View {
     }
 }
 
-/// 回放浮层：照片阶段全屏铺满，其余阶段底部紧凑控制条
+/// 回放浮层：只负责「照片阶段」的全屏画面。
+/// 控制坞已经拆到 PlaybackDockView，由 RootViewController 用独立的
+/// UIHostingController 以 Auto Layout 固定到屏幕底部，不参与本浮层的布局，
+/// 因此全屏照片出现/消失不会改变控制坞坐标系，暂停按钮完全固定不动。
 struct PlaybackOverlayView: View {
     @ObservedObject var controller: PlaybackController
     let onPause: () -> Void
-    let onStop: () -> Void
-    let onSpeed: (Double) -> Void
 
     var body: some View {
         ZStack {
-            if controller.isActive {
-                // 全屏照片只作为背景层出现/消失（纯透明度，不带位移）。
-                // 控制坞位置固定，两个阶段共用同一视图，暂停按钮不会上下跑。
-                if controller.isPhotoPhase {
-                    fullscreenPhoto
-                        .transition(.opacity)
-                }
-                controlDock
+            if controller.isActive && controller.isPhotoPhase {
+                fullscreenPhoto
+                    .transition(.opacity)
             }
         }
         .animation(.easeInOut(duration: 0.28), value: controller.isPhotoPhase)
@@ -125,20 +121,28 @@ struct PlaybackOverlayView: View {
         .ignoresSafeArea()
     }
 
-    // MARK: - 共用控制坞（两个阶段位置固定，暂停按钮不跳动）
+    private var screenWidth: CGFloat { UIScreen.main.bounds.width }
+    private var screenHeight: CGFloat { UIScreen.main.bounds.height }
+}
 
-    private var controlDock: some View {
-        VStack {
-            Spacer()
-            controlBar
-                .padding(.horizontal, 16)
-                .padding(.bottom, 96)   // 让开底部统计栏
-        }
+/// 回放控制坞：由 RootViewController 用独立 UIHostingController 固定到屏幕底部，
+/// 不参与全屏照片浮层的布局。UIKit Auto Layout 的约束在照片阶段不会变化，
+/// 所以暂停/倍速/停止按钮的位置绝对固定，不会有「上下跑」的视觉跳动。
+struct PlaybackDockView: View {
+    @ObservedObject var controller: PlaybackController
+    let onPause: () -> Void
+    let onStop: () -> Void
+    let onSpeed: (Double) -> Void
+
+    var body: some View {
+        controlBar
+            .opacity(controller.isActive ? 1 : 0)
+            .allowsHitTesting(controller.isActive)
+            .animation(.easeInOut(duration: 0.2), value: controller.isActive)
     }
 
     private var controlBar: some View {
         VStack(spacing: 10) {
-            // 顶部信息行：图标提示 + 序号 + 说明
             HStack(spacing: 10) {
                 Image(systemName: "paperplane.fill")
                     .font(.title3)
@@ -157,13 +161,11 @@ struct PlaybackOverlayView: View {
                 Spacer()
             }
 
-            // 进度条
             ProgressView(value: Double(controller.stepIndex) + controller.progress,
                          total: Double(max(controller.stepCount, 1)))
                 .progressViewStyle(.linear)
                 .tint(CapsulePalette.tint)
 
-            // 控制条
             HStack(spacing: 20) {
                 Button {
                     onPause()
@@ -202,7 +204,4 @@ struct PlaybackOverlayView: View {
         default: return 0.5
         }
     }
-
-    private var screenWidth: CGFloat { UIScreen.main.bounds.width }
-    private var screenHeight: CGFloat { UIScreen.main.bounds.height }
 }

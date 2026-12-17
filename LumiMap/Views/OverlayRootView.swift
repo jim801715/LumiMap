@@ -50,10 +50,9 @@ struct OverlayRootView: View {
                 loadingOverlay
             }
 
+            // 全屏照片浮层；控制坞由 RootViewController 独立固定，避免位置跳变
             PlaybackOverlayView(controller: playback,
-                                onPause: onPausePlayback,
-                                onStop: onStopPlayback,
-                                onSpeed: onPlaybackSpeed)
+                                onPause: onPausePlayback)
         }
         .alert("需要相册权限", isPresented: $viewModel.showPermissionAlert) {
             Button("去设置") {

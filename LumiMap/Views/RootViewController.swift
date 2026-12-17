@@ -21,6 +21,9 @@ final class RootViewController: UIViewController {
     private let viewModel = MapViewModel()
     private var overlayContainer: OverlayContainerView?
     private var overlayHosting: UIHostingController<OverlayRootView>?
+    // 回放控制坞单独放在一个 UIHostingController 中，用 UIKit Auto Layout 固定到屏幕底部。
+    // 它不参与 SwiftUI 浮层布局，所以全屏照片出现/消失时按钮位置绝对不动。
+    private var playbackDockHosting: UIHostingController<PlaybackDockView>?
     private var cancellables = Set<AnyCancellable>()
     private var clusterLookup: [String: CityCluster] = [:]
     private var annotationClusterMap: [ObjectIdentifier: CityCluster] = [:] // 标注对象→汇聚点，避免 title 查表串省
@@ -281,6 +284,31 @@ final class RootViewController: UIViewController {
         hosting.didMove(toParent: self)
         overlayContainer = container
         overlayHosting = hosting
+
+        // 回放控制坞：独立的 UIHostingController，Auto Layout 固定到安全区上方 96pt。
+        // 关键：它不在 OverlayRootView 的 SwiftUI 视图树里，也不受全屏照片
+        // ignoresSafeArea 的影响，因此画点/照片/轨迹三个阶段位置完全一致。
+        let dock = PlaybackDockView(
+            controller: playbackController,
+            onPause: { [weak self] in self?.togglePlaybackPause() },
+            onStop: { [weak self] in self?.stopPlayback() },
+            onSpeed: { [weak self] speed in self?.playbackController.speed = speed }
+        )
+        let dockHosting = UIHostingController(rootView: dock)
+        dockHosting.view.backgroundColor = .clear
+        dockHosting.view.isOpaque = false
+        dockHosting.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(dockHosting)
+        view.addSubview(dockHosting.view)
+        NSLayoutConstraint.activate([
+            dockHosting.view.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+            dockHosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            dockHosting.view.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor,
+                                                     constant: -96)
+        ])
+        dockHosting.didMove(toParent: self)
+        dockHosting.view.isUserInteractionEnabled = false
+        playbackDockHosting = dockHosting
     }
 
     // MARK: - 数据绑定
@@ -308,6 +336,14 @@ final class RootViewController: UIViewController {
             .sink { [weak self] cluster in
                 guard let self, let cluster else { return }
                 self.presentCityPhotos(cluster)
+            }
+            .store(in: &cancellables)
+
+        // 回放只在激活时让控制坞接收点击，其余时间完全穿透给地图
+        playbackController.$isActive
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] active in
+                self?.playbackDockHosting?.view.isUserInteractionEnabled = active
             }
             .store(in: &cancellables)
     }
