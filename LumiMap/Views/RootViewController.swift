@@ -10,6 +10,7 @@
 import UIKit
 import SwiftUI
 import CoreLocation
+import Photos
 import QMapKit
 import Combine
 
@@ -32,6 +33,18 @@ final class RootViewController: UIViewController {
     private var flowDisplayLink: CADisplayLink?                   // 驱动光点逐帧移动
     private var hasFittedInitialRegion = false                    // 进入 App 是否已自动适配过视野
 
+    // MARK: - 足迹回放
+    private let playbackController = PlaybackController()
+    private var playbackSteps: [PlaybackStep] = []
+    private var playbackIndex = 0
+    private var playbackElapsed: TimeInterval = 0
+    private var playbackLastTick = Date()
+    private var playbackTimer: Timer?
+    private var playbackTempAnnotations: [QPointAnnotation] = []  // 回放期间临时放的标签/跳转点
+    private var playbackDot: FlowDotAnnotation?                   // 轨迹段镜头里从 A 跳到 B 的点
+    private var playbackPhotoRequest: PHImageRequestID?           // 当前代表照片的加载请求
+    private var playbackGeneration = 0                            // 防止异步照片回填到已切走的镜头
+
     // MARK: - 生命周期
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -49,6 +62,7 @@ final class RootViewController: UIViewController {
 
     deinit {
         flowDisplayLink?.invalidate()
+        playbackTimer?.invalidate()
     }
 
     /// 用 CADisplayLink 每帧推进各连线上的光点：沿弧线路径插值，到终点后回到起点循环。
@@ -145,6 +159,8 @@ final class RootViewController: UIViewController {
     /// 点击地图：优先由标注 didSelect 处理；这里只处理落在点亮版图内、但未命中标注的点击。
     @objc private func handleMapTap(_ gesture: UITapGestureRecognizer) {
         guard gesture.state == .ended else { return }
+        // 回放进行中：忽略手动点击，避免弹出照片墙打断镜头
+        guard !playbackController.isActive else { return }
         let point = gesture.location(in: mapView)
         // 点在某个聚合标签附近时交给标注 didSelect 处理，避免坐标反查到重叠版图弹错区域
         for annotation in currentAnnotations {
@@ -216,8 +232,21 @@ final class RootViewController: UIViewController {
     private func setupOverlay() {
         let overlay = OverlayRootView(
             viewModel: viewModel,
+            playback: playbackController,
             onOpenOfflineMap: { [weak self] in
                 self?.presentOfflineMap()
+            },
+            onTogglePlayback: { [weak self] in
+                self?.togglePlayback()
+            },
+            onPausePlayback: { [weak self] in
+                self?.togglePlaybackPause()
+            },
+            onStopPlayback: { [weak self] in
+                self?.stopPlayback()
+            },
+            onPlaybackSpeed: { [weak self] speed in
+                self?.playbackController.speed = speed
             }
         )
         let hosting = UIHostingController(rootView: overlay)
@@ -231,6 +260,9 @@ final class RootViewController: UIViewController {
         let container = OverlayContainerView(frame: view.bounds)
         container.backgroundColor = .clear
         container.isUserInteractionEnabled = true
+        container.allowsBottomInteraction = { [weak self] in
+            self?.playbackController.isActive ?? false
+        }
         container.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         container.addSubview(hosting.view)
 
@@ -396,6 +428,213 @@ final class RootViewController: UIViewController {
         mapView.setRegion(region, edgePadding: edge, animated: true)
     }
 
+    // MARK: - 足迹回放（FR-12）
+
+    /// 计算回放时用于放大的版图坐标：沿用 renderMap 的降级顺序（本级→省级→市级→省级）
+    private func playbackRings(for cluster: CityCluster) -> [[CLLocationCoordinate2D]] {
+        let area = cluster.spots.first?.area
+        var rings = BoundaryService.shared.rings(for: cluster.level,
+                                                 name: cluster.name,
+                                                 cityName: area?.city)
+        if rings.isEmpty { rings = BoundaryService.shared.rings(for: .province, name: cluster.name) }
+        if rings.isEmpty, let city = area?.city {
+            rings = BoundaryService.shared.rings(for: .city, name: city)
+        }
+        if rings.isEmpty, let province = area?.province {
+            rings = BoundaryService.shared.rings(for: .province, name: province)
+        }
+        return rings
+    }
+
+    /// 胶囊点击：未播放则开始，播放中则停止
+    private func togglePlayback() {
+        if playbackController.isActive {
+            stopPlayback()
+        } else {
+            startPlayback()
+        }
+    }
+
+    private func startPlayback() {
+        let steps = PlaybackPlanBuilder.build(clusters: currentClusters,
+                                              ringsFor: self.playbackRings(for:))
+        guard !steps.isEmpty else {
+            viewModel.errorMessage = "当前没有可回放的足迹点。"
+            return
+        }
+        playbackSteps = steps
+        playbackIndex = 0
+        playbackElapsed = 0
+        playbackGeneration += 1
+        playbackController.prepare(count: steps.count)
+        enterPlaybackStep(at: 0)
+
+        playbackLastTick = Date()
+        playbackTimer?.invalidate()
+        playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+            self?.tickPlayback()
+        }
+    }
+
+    /// 暂停/继续：暂停时停掉定时器（保留当前镜头进度），继续时重置计时基准
+    private func togglePlaybackPause() {
+        guard playbackController.isActive else { return }
+        playbackController.isPaused.toggle()
+        if playbackController.isPaused {
+            playbackTimer?.invalidate()
+            playbackTimer = nil
+        } else {
+            playbackLastTick = Date()
+            playbackTimer?.invalidate()
+            playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
+                self?.tickPlayback()
+            }
+        }
+    }
+
+    private func stopPlayback() {
+        playbackTimer?.invalidate()
+        playbackTimer = nil
+        playbackGeneration += 1
+        if let request = playbackPhotoRequest {
+            PHImageManager.default().cancelImageRequest(request)
+            playbackPhotoRequest = nil
+        }
+        clearPlaybackAnnotations()
+        playbackController.reset()
+        // 回放结束恢复到全部汇聚点的总览视野
+        if !currentClusters.isEmpty {
+            fitAllClustersInView(currentClusters)
+        }
+    }
+
+    /// 每个镜头进入时的一次性布置：镜头范围、标签、照片/跳转点
+    private func enterPlaybackStep(at index: Int) {
+        guard index < playbackSteps.count else { return }
+        clearPlaybackAnnotations()
+        playbackElapsed = 0
+        let step = playbackSteps[index]
+        switch step {
+        case .stop(let stop):
+            // 放大到容下该汇聚点（版图外接矩形），顶部控件与底部回放卡留白
+            fitCoordinates(stop.frameCoordinates, minimumSpan: 0.02,
+                           edge: UIEdgeInsets(top: 150, left: 40, bottom: 360, right: 40))
+            // 区域名 + 时间标签
+            let label = PlaybackLabelAnnotation()
+            label.coordinate = stop.cluster.coordinate
+            label.title = "\(stop.name) · \(PlaybackController.timeText(stop.date))"
+            playbackTempAnnotations.append(label)
+            mapView.addAnnotation(label)
+            // 加载该汇聚点最早的一张照片
+            let generation = playbackGeneration
+            playbackController.setPhoto(nil)
+            if let spot = stop.representativePhoto {
+                playbackPhotoRequest = PhotoLibraryService.shared.requestThumbnail(
+                    for: spot.id,
+                    targetSize: CGSize(width: 900, height: 700)
+                ) { [weak self] image in
+                    guard let self, generation == self.playbackGeneration else { return }
+                    Task { @MainActor in self.playbackController.setPhoto(image) }
+                }
+            }
+            playbackController.update(stepIndex: index, progress: 0,
+                                      caption: "\(stop.name) · \(PlaybackController.timeText(stop.date)) · \(stop.photoCount)张")
+
+        case .transit(let from, let to):
+            // 缩小到容下这段轨迹（两点之间的弧线）
+            playbackController.setPhoto(nil)
+            let arc = RootViewController.arcPoints(from: from.cluster.coordinate,
+                                                   to: to.cluster.coordinate)
+            fitCoordinates(arc, minimumSpan: 0.04,
+                           edge: UIEdgeInsets(top: 150, left: 40, bottom: 360, right: 40))
+            let dot = FlowDotAnnotation()
+            dot.path = arc
+            dot.progress = 0
+            dot.secondsPerLap = 1   // 播放时由 tick 直接按镜头进度推进，不用循环动画
+            dot.coordinate = from.cluster.coordinate
+            playbackDot = dot
+            playbackTempAnnotations.append(dot)
+            mapView.addAnnotation(dot)
+            playbackController.update(stepIndex: index, progress: 0,
+                                      caption: "\(from.name) → \(to.name)")
+        }
+    }
+
+    /// 定时器每帧推进：更新进度、轨迹点位置，到时长末尾切到下一镜头
+    private func tickPlayback() {
+        guard playbackController.isActive, !playbackController.isPaused else { return }
+        guard playbackIndex < playbackSteps.count else { return }
+        let now = Date()
+        let dt = now.timeIntervalSince(playbackLastTick)
+        playbackLastTick = now
+        playbackElapsed += dt * playbackController.speed
+
+        let step = playbackSteps[playbackIndex]
+        let duration = step.duration
+        let progress = min(playbackElapsed / duration, 1)
+
+        if case .transit = step, let dot = playbackDot {
+            dot.progress = progress
+            let path = dot.path
+            if path.count >= 2 {
+                let scaled = progress * Double(path.count - 1)
+                let i = Int(scaled)
+                let frac = scaled - Double(i)
+                let a = path[i]
+                let b = path[min(i + 1, path.count - 1)]
+                dot.coordinate = CLLocationCoordinate2D(
+                    latitude: a.latitude + (b.latitude - a.latitude) * frac,
+                    longitude: a.longitude + (b.longitude - a.longitude) * frac
+                )
+            }
+        }
+        playbackController.update(stepIndex: playbackIndex, progress: progress,
+                                  caption: playbackController.caption)
+
+        if progress >= 1 {
+            let next = playbackIndex + 1
+            if next < playbackSteps.count {
+                enterPlaybackStep(at: next)
+                playbackIndex = next
+            } else {
+                stopPlayback()
+            }
+        }
+    }
+
+    /// 清理回放期间临时添加的标注（标签、跳转点）
+    private func clearPlaybackAnnotations() {
+        let extras = playbackTempAnnotations.filter { $0 !== playbackDot }
+        if let dot = playbackDot {
+            mapView.removeAnnotation(dot)
+            playbackDot = nil
+        }
+        if !extras.isEmpty { mapView.removeAnnotations(extras) }
+        playbackTempAnnotations.removeAll()
+    }
+
+    /// 把一组坐标的外接矩形适配到可视区（回放镜头用）
+    private func fitCoordinates(_ coordinates: [CLLocationCoordinate2D],
+                                minimumSpan: Double,
+                                edge: UIEdgeInsets) {
+        let valid = coordinates.filter {
+            CLLocationCoordinate2DIsValid($0) &&
+            abs($0.latitude) <= 90 && abs($0.longitude) <= 180
+        }
+        guard !valid.isEmpty else { return }
+        let lats = valid.map(\.latitude), lons = valid.map(\.longitude)
+        guard let minLat = lats.min(), let maxLat = lats.max(),
+              let minLon = lons.min(), let maxLon = lons.max() else { return }
+        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2,
+                                             longitude: (minLon + maxLon) / 2)
+        let latSpan = max((maxLat - minLat) * 1.4, minimumSpan)
+        let lonSpan = max((maxLon - minLon) * 1.4, minimumSpan)
+        let region = QCoordinateRegion(center: center,
+                                       span: QCoordinateSpan(latitudeDelta: latSpan,
+                                                             longitudeDelta: lonSpan))
+        mapView.setRegion(region, edgePadding: edge, animated: true)
+    }
+
     // MARK: - 弹窗
     private func presentCityPhotos(_ cluster: CityCluster) {
         // 点击标注时手势与标注回调可能同时命中，防止重复弹出照片墙
@@ -422,6 +661,19 @@ extension RootViewController: QMapViewDelegate {
 
     /// 自定义聚合标记样式：一个胶囊标签同时显示「行政区名字 + 照片数」，点击展开照片
     func mapView(_ mapView: QMapView, viewFor annotation: QAnnotation) -> QAnnotationView? {
+        // 回放标签：区域名 + 时间，独立的橙色胶囊样式
+        if let label = annotation as? PlaybackLabelAnnotation {
+            let identifier = "PlaybackLabel"
+            var view = mapView.dequeueReusableAnnotationView(withIdentifier: identifier)
+            if view == nil {
+                view = QAnnotationView(annotation: annotation, reuseIdentifier: identifier)
+            }
+            view?.annotation = annotation
+            view?.canShowCallout = false
+            view?.centerOffset = .zero
+            view?.image = PlaybackLabelRenderer.image(text: label.title() ?? "")
+            return view
+        }
         // 动线光点：沿弧线循环流动的发光点，不参与点击展开照片
         if annotation is FlowDotAnnotation {
             let identifier = "TrackFlowDot"
@@ -515,20 +767,31 @@ extension RootViewController: UIGestureRecognizerDelegate {
 /// 覆盖层容器：裁剪命中测试区域，让地图区域的手势穿透到底下的 QMapView。
 /// 顶部控制区（标题栏 + 一行三个图标下拉框）正常接收点击。
 private final class OverlayContainerView: UIView {
+    /// 回放进行中时放行底部控制卡片的点击；其余时间底部区域穿透给地图
+    var allowsBottomInteraction: (() -> Bool)?
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard self.point(inside: point, with: event) else { return nil }
 
-        // 顶部控制区：状态栏以下约 110pt（标题栏 + 一排三个图标下拉框）
+        // 顶部控制区：状态栏以下约 110pt（标题栏 + 一排三个图标下拉框 + 回放胶囊）
         let safeTop = window?.safeAreaInsets.top ?? 0
         if point.y <= safeTop + 110 {
             return super.hitTest(point, with: event)
         }
 
-        // 底部统计栏区域：只占中间一小块胶囊，交给 SwiftUI 的 statsBar（本身不拦截点击也无所谓）
+        // 回放进行中：底部回放卡片（约 420pt 高）需要接收暂停/停止/倍速点击
+        if allowsBottomInteraction?() == true,
+           point.y >= bounds.height - 440 {
+            return super.hitTest(point, with: event)
+        }
+
         // 其余地图区域：返回 nil，让事件穿透给地图。
         return nil
     }
 }
+
+/// 回放标签标注：显示「区域名 · 时间」，点击不展开照片
+private final class PlaybackLabelAnnotation: QPointAnnotation {}
 
 /// 动线光点标注：记录该光点所在弧线的采样点路径与动画进度，点击时不展开照片
 private final class FlowDotAnnotation: QPointAnnotation {
@@ -555,6 +818,27 @@ private enum FlowDotRenderer {
             UIBezierPath(ovalIn: CGRect(x: 7.5, y: 7.5, width: 5, height: 5)).fill()
         }
     }()
+}
+
+/// 用 Core Graphics 生成回放标签胶囊：橙底白字的「区域名 · 时间」
+private enum PlaybackLabelRenderer {
+    static func image(text: String) -> UIImage {
+        let font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        let ns = NSString(string: text)
+        let textSize = ns.size(withAttributes: [.font: font])
+        let padX: CGFloat = 10
+        let h: CGFloat = 26
+        let w = textSize.width + padX * 2
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: w, height: h))
+        return renderer.image { _ in
+            let rect = CGRect(x: 0, y: 0, width: w, height: h)
+            UIColor.systemOrange.withAlphaComponent(0.92).setFill()
+            UIBezierPath(roundedRect: rect, cornerRadius: h / 2).fill()
+            UIColor.white.setFill()
+            ns.draw(at: CGPoint(x: padX, y: (h - textSize.height) / 2),
+                    withAttributes: [.font: font, .foregroundColor: UIColor.white])
+        }
+    }
 }
 
 /// 用 Core Graphics 生成「行政区名字 + 照片数」单个胶囊标签（去掉小旗）。

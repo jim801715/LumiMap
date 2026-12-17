@@ -12,7 +12,12 @@ import SwiftUI
 
 struct OverlayRootView: View {
     @ObservedObject var viewModel: MapViewModel
+    @ObservedObject var playback: PlaybackController
     let onOpenOfflineMap: () -> Void
+    let onTogglePlayback: () -> Void
+    let onPausePlayback: () -> Void
+    let onStopPlayback: () -> Void
+    let onPlaybackSpeed: (Double) -> Void
 
     var body: some View {
         // 点击区域由 UIKit 层的 OverlayContainerView 裁剪：
@@ -30,6 +35,7 @@ struct OverlayRootView: View {
                         TimeFilterView(filter: $viewModel.timeFilter, years: viewModel.availableYears,
                                        showTrack: $viewModel.showTrack,
                                        showRegionNames: $viewModel.showRegionNames)
+                        PlaybackCapsule(controller: playback, onToggle: onTogglePlayback)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -43,6 +49,11 @@ struct OverlayRootView: View {
             if viewModel.isLoading {
                 loadingOverlay
             }
+
+            PlaybackOverlayView(controller: playback,
+                                onPause: onPausePlayback,
+                                onStop: onStopPlayback,
+                                onSpeed: onPlaybackSpeed)
         }
         .alert("需要相册权限", isPresented: $viewModel.showPermissionAlert) {
             Button("去设置") {
